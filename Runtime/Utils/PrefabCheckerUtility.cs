@@ -1,3 +1,4 @@
+#if UNITY_EDITOR
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -185,3 +186,4 @@ public class PrefabCheckerUtility
         return scene.IsValid() && EditorSceneManager.IsPreviewScene(scene);
     }
 }
+#endif
