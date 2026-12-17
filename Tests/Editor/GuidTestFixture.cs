@@ -1,0 +1,210 @@
+using System.IO;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+
+namespace EmreeDev.UnityGuidReference.Tests
+{
+    /// <summary>
+    ///     Base class for tests that need saved scenes. Every scene and prefab a test makes lives in
+    ///     <see cref="TempFolder" />, which is deleted after each test. Each helper that stands for a user action
+    ///     records it in its own Undo group, so one <see cref="Undo.PerformUndo" /> undoes exactly that action.
+    /// </summary>
+    /// <remarks>
+    ///     The test runner starts in an untitled scene, where objects have no <see cref="GlobalObjectId" />.
+    ///     Tests that touch GUIDs must call <see cref="CreateScene" /> first.
+    /// </remarks>
+    public abstract class GuidTestFixture
+    {
+        protected const string TempFolder = "Assets/__GuidTests";
+
+        [SetUp]
+        public void SetUpTempFolder()
+        {
+            DeleteTempFolder();
+            AssetDatabase.CreateFolder("Assets", "__GuidTests");
+        }
+
+        [TearDown]
+        public void TearDownTempFolder()
+        {
+            // Unload the test scenes before their files go. A single new scene replaces all open scenes
+            // without asking to save them.
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            Undo.ClearAll();
+            DeleteTempFolder();
+        }
+
+        private static void DeleteTempFolder()
+        {
+            if (AssetDatabase.IsValidFolder(TempFolder))
+            {
+                AssetDatabase.DeleteAsset(TempFolder);
+            }
+        }
+
+        protected static string ScenePath(string name)
+        {
+            return $"{TempFolder}/{name}.unity";
+        }
+
+        protected static string PrefabPath(string name)
+        {
+            return $"{TempFolder}/{name}.prefab";
+        }
+
+        /// <summary>
+        ///     Creates an empty scene and saves it to <see cref="TempFolder" />. The first scene of a test
+        ///     replaces whatever is open; later ones open next to it.
+        /// </summary>
+        protected static Scene CreateScene(string name = "TestScene", bool additive = false)
+        {
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene,
+                additive ? NewSceneMode.Additive : NewSceneMode.Single);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath(name)), $"Could not save scene {name}.");
+            return scene;
+        }
+
+        /// <summary>Creates a GameObject in <paramref name="scene" />, recorded for Undo like a user creation.</summary>
+        protected static GameObject CreateGameObject(Scene scene, string name = "GameObject")
+        {
+            Undo.IncrementCurrentGroup();
+            var go = new GameObject(name);
+            SceneManager.MoveGameObjectToScene(go, scene);
+            Undo.RegisterCreatedObjectUndo(go, $"Create {name}");
+            return go;
+        }
+
+        /// <summary>
+        ///     Saves every open scene, closes them all and opens them again from disk, keeping which scene is
+        ///     active. Returns the reloaded copy of <paramref name="scene" />.
+        /// </summary>
+        protected static Scene SaveAndReopen(Scene scene)
+        {
+            string path = scene.path;
+            Assert.IsFalse(string.IsNullOrEmpty(path), "Only saved scenes can be reopened.");
+
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes(), "Could not save the open scenes.");
+            SceneSetup[] setup = EditorSceneManager.GetSceneManagerSetup();
+            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            EditorSceneManager.RestoreSceneManagerSetup(setup);
+
+            Scene reopened = SceneManager.GetSceneByPath(path);
+            Assert.IsTrue(reopened.IsValid() && reopened.isLoaded, $"Scene {path} did not reopen.");
+            return reopened;
+        }
+
+        /// <summary>
+        ///     File &gt; Save As: writes <paramref name="scene" /> to a new file, and the open scene then refers
+        ///     to that file. The original file stays as it was last saved.
+        /// </summary>
+        protected static string SaveSceneAs(Scene scene, string newName)
+        {
+            string newPath = ScenePath(newName);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene, newPath, false), $"Could not save as {newPath}.");
+            Assert.AreEqual(newPath, scene.path);
+            return newPath;
+        }
+
+        /// <summary>Duplicates a scene file as the Project window does. The copy gets a new asset GUID.</summary>
+        protected static string CopySceneFile(string scenePath, string newName)
+        {
+            string newPath = ScenePath(newName);
+            Assert.IsTrue(AssetDatabase.CopyAsset(scenePath, newPath), $"Could not copy {scenePath}.");
+            return newPath;
+        }
+
+        /// <summary>
+        ///     Gives an asset a new asset GUID, as when its .meta is lost in version control and Unity makes a new
+        ///     one. The asset must not be open.
+        /// </summary>
+        /// <remarks>
+        ///     Deleting the .meta is not enough: while the Editor runs, the asset database gives a path back the
+        ///     GUID it remembers for it, even after a delete. So the helper writes a new GUID into the .meta.
+        /// </remarks>
+        protected static GUID RegenerateMeta(string assetPath)
+        {
+            Assert.IsFalse(SceneManager.GetSceneByPath(assetPath).isLoaded, "Close the scene before regenerating its .meta.");
+
+            GUID oldGuid = AssetDatabase.GUIDFromAssetPath(assetPath);
+            GUID newGuid = GUID.Generate();
+            string metaPath = Path.GetFullPath(assetPath) + ".meta";
+            string meta = File.ReadAllText(metaPath);
+            Assert.IsTrue(meta.Contains($"guid: {oldGuid}"), $"{assetPath}.meta does not hold its GUID.");
+            File.WriteAllText(metaPath, meta.Replace($"guid: {oldGuid}", $"guid: {newGuid}"));
+            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
+
+            Assert.AreEqual(newGuid, AssetDatabase.GUIDFromAssetPath(assetPath), $"{assetPath} kept its asset GUID.");
+            return newGuid;
+        }
+
+        /// <summary>
+        ///     Turns a scene GameObject into a prefab asset and connects it, as dragging it into the Project
+        ///     window does. <paramref name="go" /> becomes an instance of the returned asset.
+        /// </summary>
+        protected static GameObject CreatePrefabByDragging(GameObject go, string name)
+        {
+            Undo.IncrementCurrentGroup();
+            GameObject asset = PrefabUtility.SaveAsPrefabAssetAndConnect(go, PrefabPath(name), InteractionMode.UserAction);
+            Assert.IsNotNull(asset, $"Could not create prefab {name}.");
+            return asset;
+        }
+
+        /// <summary>Saves a hierarchy as a prefab asset without connecting it. The scene copy is destroyed.</summary>
+        protected static GameObject CreatePrefabAsset(GameObject root, string name)
+        {
+            GameObject asset = PrefabUtility.SaveAsPrefabAsset(root, PrefabPath(name));
+            Assert.IsNotNull(asset, $"Could not create prefab {name}.");
+            Object.DestroyImmediate(root);
+            return asset;
+        }
+
+        protected static GameObject InstantiatePrefab(GameObject prefabAsset, Scene scene)
+        {
+            Undo.IncrementCurrentGroup();
+            var instance = (GameObject)PrefabUtility.InstantiatePrefab(prefabAsset, scene);
+            Undo.RegisterCreatedObjectUndo(instance, $"Instantiate {prefabAsset.name}");
+            return instance;
+        }
+
+        protected static void RevertInstance(GameObject instanceRoot)
+        {
+            Undo.IncrementCurrentGroup();
+            PrefabUtility.RevertPrefabInstance(instanceRoot, InteractionMode.UserAction);
+        }
+
+        protected static void ApplyInstance(GameObject instanceRoot)
+        {
+            Undo.IncrementCurrentGroup();
+            PrefabUtility.ApplyPrefabInstance(instanceRoot, InteractionMode.UserAction);
+        }
+
+        protected static void Unpack(GameObject instanceRoot, PrefabUnpackMode mode)
+        {
+            Undo.IncrementCurrentGroup();
+            PrefabUtility.UnpackPrefabInstance(instanceRoot, mode, InteractionMode.UserAction);
+        }
+
+        /// <summary>Moves a root GameObject to another open scene, recorded for Undo.</summary>
+        protected static void MoveToScene(GameObject root, Scene scene)
+        {
+            Assert.IsNull(root.transform.parent, "Only root GameObjects can move between scenes.");
+            Undo.IncrementCurrentGroup();
+            Undo.MoveGameObjectToScene(root, scene, $"Move {root.name}");
+        }
+
+        protected static Scene OpenAdditive(string scenePath)
+        {
+            Scene scene = EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive);
+            Assert.IsTrue(scene.isLoaded, $"Could not open {scenePath}.");
+            return scene;
+        }
+
+        protected static void CloseScene(Scene scene)
+        {
+            Assert.IsTrue(EditorSceneManager.CloseScene(scene, true), $"Could not close {scene.path}.");
+        }
+    }
+}
