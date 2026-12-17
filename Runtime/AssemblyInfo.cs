@@ -1,6 +1,5 @@
 ﻿using System.Runtime.CompilerServices;
 
-#if UNITY_EDITOR
 [assembly: InternalsVisibleTo("EmreeDev.UnityGuidReference.Editor")]
 [assembly: InternalsVisibleTo("EmreeDev.UnityGuidReference.Tests.Editor")]
-#endif
+[assembly: InternalsVisibleTo("EmreeDev.UnityGuidReference.Tests.Runtime")]
