@@ -106,28 +106,41 @@ namespace Tests.Editor
         }
 
         /// <summary>
-        ///     Simulates the GuidComponentDrawer "Orphan GUID" button.
+        ///     Simulates the GuidComponentDrawer "Unbind Guid" button: the entry stays, its component reference is cleared.
         /// </summary>
         private void UntrackComponent(GuidComponent guidComp, ComponentGuid componentGuid)
         {
             Undo.RecordObject(guidComp, "Untrack Component");
 
-            guidComp.orphanedComponentGuids.Add(componentGuid);
-            guidComp.componentGuids.Remove(componentGuid);
-            GuidComponent.MappingsHandler?.OrphanGuid(componentGuid);
+            componentGuid.CachedComponent = null;
+            guidComp.OnValidate();
 
             Undo.IncrementCurrentGroup();
         }
 
         /// <summary>
-        ///     Simulates the GuidComponentDrawer "Remove Orphaned GUID" button.
+        ///     Simulates the GuidComponentDrawer rebind menu.
+        /// </summary>
+        private void RebindGuid(GuidComponent guidComp, ComponentGuid componentGuid, Component component)
+        {
+            Undo.RecordObject(guidComp, "Rebind Guid");
+
+            componentGuid.CachedComponent = component;
+            guidComp.OnValidate();
+
+            Undo.IncrementCurrentGroup();
+        }
+
+        /// <summary>
+        ///     Simulates the GuidComponentDrawer "Delete Orphaned Guid" button.
         /// </summary>
         private void RemoveOrphanedGuid(GuidComponent guidComp, ComponentGuid componentGuid)
         {
             Undo.RecordObject(guidComp, "Remove Orphaned Component");
 
-            GuidComponent.MappingsHandler?.RemoveOrphanedGuid(componentGuid);
-            guidComp.orphanedComponentGuids.Remove(componentGuid);
+            GuidComponent.MappingsHandler?.RemoveComponentGuid(componentGuid);
+            guidComp.componentGuids.Remove(componentGuid);
+            guidComp.OnValidate();
 
             Undo.IncrementCurrentGroup();
         }
@@ -411,14 +424,109 @@ namespace Tests.Editor
             Guid compGuid = guidComp.componentGuids[0].serializableGuid.Guid;
 
             Assert.AreEqual(guidComp.componentGuids.Count, 1);
-            Assert.AreEqual(guidComp.orphanedComponentGuids.Count, 0);
+            Assert.IsFalse(guidComp.componentGuids[0].IsOrphaned);
 
             Object.DestroyImmediate(collider);
             guidComp.OnValidate();
 
+            // The entry stays in place; orphaned is derived from the missing component.
+            Assert.AreEqual(guidComp.componentGuids.Count, 1);
+            Assert.IsTrue(guidComp.componentGuids[0].IsOrphaned);
+            Assert.AreEqual(guidComp.componentGuids[0].serializableGuid.Guid, compGuid);
+            Assert.AreEqual(guidComp.componentGuids[0].TypeName, nameof(BoxCollider));
+
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator ComponentGuid_IsRebound_WhenComponentRemovalIsUndone()
+        {
+            GuidComponent guidComp = CreateGuidComponent();
+            BoxCollider collider = Undo.AddComponent<BoxCollider>(guidComp.gameObject);
+            Undo.IncrementCurrentGroup();
+
+            TrackComponent(guidComp, collider);
+            Guid compGuid = guidComp.componentGuids[0].serializableGuid.Guid;
+
+            Undo.DestroyObjectImmediate(collider);
+            Undo.IncrementCurrentGroup();
+            guidComp.OnValidate();
+            Assert.IsTrue(guidComp.componentGuids[0].IsOrphaned);
+
+            Undo.PerformUndo();
+            guidComp.OnValidate();
+
+            BoxCollider restored = guidComp.GetComponent<BoxCollider>();
+            Assert.IsNotNull(restored);
+            Assert.AreEqual(guidComp.componentGuids.Count, 1);
+            Assert.IsFalse(guidComp.componentGuids[0].IsOrphaned);
+            Assert.AreEqual(guidComp.componentGuids[0].CachedComponent, restored);
+            Assert.AreEqual(guidComp.componentGuids[0].serializableGuid.Guid, compGuid);
+
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator OrphanedGuid_KeepsGuid_WhenReboundToNewComponent()
+        {
+            GuidComponent guidComp = CreateGuidComponent();
+            BoxCollider oldCollider = guidComp.gameObject.AddComponent<BoxCollider>();
+
+            TrackComponent(guidComp, oldCollider);
+            Guid compGuid = guidComp.componentGuids[0].serializableGuid.Guid;
+
+            Object.DestroyImmediate(oldCollider);
+            BoxCollider newCollider = guidComp.gameObject.AddComponent<BoxCollider>();
+
+            RebindGuid(guidComp, guidComp.componentGuids[0], newCollider);
+
+            // Rebinding must not leave the old binding behind for reconciliation to restore as a second entry.
+            guidComp.OnValidate();
+            Assert.AreEqual(guidComp.componentGuids.Count, 1);
+            Assert.AreEqual(guidComp.componentGuids[0].CachedComponent, newCollider);
+            Assert.AreEqual(guidComp.componentGuids[0].serializableGuid.Guid, compGuid);
+            Assert.AreEqual(guidComp.GetGuid(newCollider), compGuid);
+
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator UnboundComponent_GetsNewGuid_WhenAssignedAgain()
+        {
+            GuidComponent guidComp = CreateGuidComponent();
+            BoxCollider collider = guidComp.gameObject.AddComponent<BoxCollider>();
+
+            TrackComponent(guidComp, collider);
+            Guid orphanGuid = guidComp.componentGuids[0].serializableGuid.Guid;
+
+            UntrackComponent(guidComp, guidComp.componentGuids[0]);
+            TrackComponent(guidComp, collider);
+
+            // The orphan keeps its guid, and the fresh assignment must not pick it up from the mappings.
+            Assert.AreEqual(guidComp.componentGuids.Count, 2);
+            Assert.IsTrue(guidComp.componentGuids[0].IsOrphaned);
+            Assert.AreEqual(guidComp.componentGuids[0].serializableGuid.Guid, orphanGuid);
+            Assert.IsFalse(guidComp.componentGuids[1].IsOrphaned);
+            Assert.AreNotEqual(guidComp.componentGuids[1].serializableGuid.Guid, orphanGuid);
+            Assert.AreNotEqual(guidComp.componentGuids[1].serializableGuid.Guid, Guid.Empty);
+
+            yield return null;
+        }
+
+        [UnityTest]
+        public IEnumerator DeletedOrphanedGuid_IsNotRestored()
+        {
+            GuidComponent guidComp = CreateGuidComponent();
+            BoxCollider collider = guidComp.gameObject.AddComponent<BoxCollider>();
+
+            TrackComponent(guidComp, collider);
+            Object.DestroyImmediate(collider);
+            guidComp.OnValidate();
+
+            RemoveOrphanedGuid(guidComp, guidComp.componentGuids[0]);
+            guidComp.OnValidate();
+
             Assert.AreEqual(guidComp.componentGuids.Count, 0);
-            Assert.AreEqual(guidComp.orphanedComponentGuids.Count, 1);
-            Assert.AreEqual(guidComp.orphanedComponentGuids[0].serializableGuid.Guid, compGuid);
 
             yield return null;
         }
@@ -440,8 +548,8 @@ namespace Tests.Editor
             Guid originalRigidbodyGuid = guidComp.componentGuids[2].serializableGuid.Guid;
 
             UntrackComponent(guidComp, guidComp.componentGuids[1]); // Untrack Box Collider.
-            UntrackComponent(guidComp, guidComp.componentGuids[1]); // Untrack Rigidbody (index is correct here as the array shrank).
-            RemoveOrphanedGuid(guidComp, guidComp.orphanedComponentGuids[1]); // Remove Rigidbody orphaned guid.
+            UntrackComponent(guidComp, guidComp.componentGuids[2]); // Untrack Rigidbody (entries stay in place when orphaned).
+            RemoveOrphanedGuid(guidComp, guidComp.componentGuids[2]); // Remove Rigidbody orphaned guid.
 
             Undo.PerformUndo();
             Undo.PerformUndo();

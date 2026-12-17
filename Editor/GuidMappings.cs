@@ -36,15 +36,9 @@ public sealed class GuidMappings : ScriptableObject
     public struct GuidItem
     {
         public string globalObjectID;
-        public Component cachedComponent;
+        public Component cachedComponent; // null for component guids means the guid is orphaned
         public SerializableGuid guid;
-    }
-
-    [Serializable]
-    public struct OrphanGuidItem
-    {
-        public SerializableGuid guid;
-        public string ownerTypeReference;
+        public string typeName;           // display-only, see ComponentGuid.TypeName
     }
 
     [Serializable]
@@ -52,7 +46,6 @@ public sealed class GuidMappings : ScriptableObject
     {
         public GuidItem transformGuid;           // default (cachedComponent == null) means unset
         public List<GuidItem> assignedGuids = new List<GuidItem>();
-        public List<OrphanGuidItem> orphanedGuids = new List<OrphanGuidItem>();
     }
 
     [SerializeField]
@@ -93,24 +86,24 @@ public sealed class GuidMappings : ScriptableObject
 
         if (!string.IsNullOrEmpty(componentKey))
         {
-            if (overwriteIfExists)
+            // The guid is the identity of a component entry: its key changes when the guid is rebound to another
+            // component, and its component becomes null when orphaned. Both update the existing item in place.
+            int guidIdx = guidRecord.assignedGuids.FindIndex(g => g.guid == guidItem.guid);
+            if (guidIdx >= 0)
             {
-                int idx = guidRecord.assignedGuids.FindIndex(g => g.globalObjectID == componentKey);
-                if (idx >= 0)
-                {
-                    guidRecord.assignedGuids[idx] = guidItem;
-                }
-                else
-                {
-                    guidRecord.assignedGuids.Add(guidItem);
-                }
+                guidRecord.assignedGuids[guidIdx] = guidItem;
+                return true;
             }
-            else
+
+            // Orphaned items keep the key of the component they were last bound to, so only bound items can own a key.
+            int keyIdx = guidRecord.assignedGuids.FindIndex(g => g.globalObjectID == componentKey && g.cachedComponent);
+            if (keyIdx < 0)
             {
-                if (!guidRecord.assignedGuids.Exists(g => g.globalObjectID == componentKey))
-                {
-                    guidRecord.assignedGuids.Add(guidItem);
-                }
+                guidRecord.assignedGuids.Add(guidItem);
+            }
+            else if (overwriteIfExists)
+            {
+                guidRecord.assignedGuids[keyIdx] = guidItem;
             }
         }
         else
@@ -142,7 +135,7 @@ public sealed class GuidMappings : ScriptableObject
 
         foreach ((string oldComponentKey, string newComponentKey) keys in componentKeys)
         {
-            int idx = guidRecord.assignedGuids.FindIndex(g => g.globalObjectID == keys.oldComponentKey);
+            int idx = guidRecord.assignedGuids.FindIndex(g => g.globalObjectID == keys.oldComponentKey && g.cachedComponent);
             if (idx >= 0)
             {
                 GuidItem item = guidRecord.assignedGuids[idx];
@@ -185,64 +178,6 @@ public sealed class GuidMappings : ScriptableObject
         goGlobalIdToGuidMap.Remove(transformKey);
     }
 
-    public void CacheOrphan(string transformKey, OrphanGuidItem item)
-    {
-        if (string.IsNullOrEmpty(transformKey))
-        {
-            Debug.LogError("[GuidMappings] Error: transformKey must have a valid GlobalObjectID!");
-            return;
-        }
-
-        InsertOrphan(transformKey, item, false);
-    }
-
-    public void AddOrphan(string transformKey, OrphanGuidItem item)
-    {
-        if (string.IsNullOrEmpty(transformKey))
-        {
-            Debug.LogError("[GuidMappings] Error: transformKey must have a valid GlobalObjectID!");
-            return;
-        }
-
-        InsertOrphan(transformKey, item, false);
-    }
-
-    private void InsertOrphan(string transformKey, OrphanGuidItem item, bool overwriteIfExists)
-    {
-        if (!goGlobalIdToGuidMap.TryGetValue(transformKey, out GuidRecord guidRecord))
-        {
-            guidRecord = new GuidRecord();
-            goGlobalIdToGuidMap.Add(transformKey, guidRecord);
-        }
-
-        int idx = guidRecord.orphanedGuids.FindIndex(g => g.guid == item.guid);
-        if (idx >= 0)
-        {
-            if (overwriteIfExists)
-            {
-                guidRecord.orphanedGuids[idx] = item;
-            }
-        }
-        else
-        {
-            guidRecord.orphanedGuids.Add(item);
-        }
-    }
-
-    public void RemoveOrphan(string transformKey, SerializableGuid orphanGuid)
-    {
-        if (!goGlobalIdToGuidMap.TryGetValue(transformKey, out GuidRecord guidRecord))
-        {
-            return;
-        }
-
-        int idx = guidRecord.orphanedGuids.FindIndex(g => g.guid == orphanGuid);
-        if (idx >= 0)
-        {
-            guidRecord.orphanedGuids.RemoveAt(idx);
-        }
-    }
-
     public bool TryGetRecord(string transformKey, out GuidRecord guidRecord)
     {
         return goGlobalIdToGuidMap.TryGetValue(transformKey, out guidRecord);
@@ -256,7 +191,8 @@ public sealed class GuidMappings : ScriptableObject
             return false;
         }
 
-        int idx = guidRecord.assignedGuids.FindIndex(g => g.globalObjectID == componentKey);
+        // Only bound items: an orphaned item's key belongs to a component it is no longer attached to.
+        int idx = guidRecord.assignedGuids.FindIndex(g => g.globalObjectID == componentKey && g.cachedComponent);
         if (idx < 0) return false;
         guidItem = guidRecord.assignedGuids[idx];
         return true;

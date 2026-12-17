@@ -26,14 +26,10 @@ public class GuidComponent : MonoBehaviour
     internal List<ComponentGuid> componentGuids = new List<ComponentGuid>();
 
 #if UNITY_EDITOR
-    [SerializeField] [HideInInspector]
-    internal List<ComponentGuid> orphanedComponentGuids = new List<ComponentGuid>();
-
     public interface IGuidMappingsHandler
     {
         void InitializeComponent(GuidComponent component);
-        void OrphanGuid(ComponentGuid componentGuid);
-        void RemoveOrphanedGuid(ComponentGuid componentGuid);
+        void RemoveComponentGuid(ComponentGuid componentGuid);
         void RemoveComponent(GuidComponent guidComponent);
         bool CheckIsDuplicate(GuidComponent guidComponent);
     }
@@ -405,24 +401,14 @@ public class GuidComponent : MonoBehaviour
             // If component is part of prefab asset, set its values to null.
             transformGuid = new ComponentGuid();
             componentGuids.Clear();
-            orphanedComponentGuids.Clear();
 
             _isInitializedAndReady = true;
             return;
         }
 
+        // Entries whose component is missing stay in componentGuids: they are orphaned (see ComponentGuid.IsOrphaned)
+        // and rebind automatically if the same component comes back (e.g. undo, or reverting a removed-component override).
         InitializeGuids();
-        componentGuids.RemoveAll(guid =>
-        {
-            bool isMissing = !guid.CachedComponent;
-            if (isMissing)
-            {
-                orphanedComponentGuids.Add(guid);
-                MappingsHandler?.OrphanGuid(guid);
-            }
-
-            return isMissing;
-        });
 
         _isInitializedAndReady = true;
     }
@@ -484,7 +470,7 @@ public class ComponentGuid : IEquatable<ComponentGuid>
 
             if (value)
             {
-                cachedOwnerTypeReference = value.GetType().FullName + ", " + value.GetType().Assembly.GetName().Name;
+                typeName = value.GetType().Name;
             }
 #endif
         }
@@ -539,69 +525,48 @@ public class ComponentGuid : IEquatable<ComponentGuid>
         internal set => globalComponentId = value;
     }
 
+    // Display-only name of the component type this guid was last bound to. Never resolved back into a Type,
+    // so renaming or moving the type cannot break it; at worst the label is out of date.
     [SerializeField] [HideInInspector]
-    private string cachedOwnerTypeReference = string.Empty;
-
-    [NonSerialized]
-    private Type _cachedOwnerType;
-    public Type CachedOwnerType
+    private string typeName = string.Empty;
+    public string TypeName
     {
-        get
-        {
-            if (_cachedOwnerType == null && !string.IsNullOrEmpty(cachedOwnerTypeReference))
-                _cachedOwnerType = Type.GetType(cachedOwnerTypeReference);
-            return _cachedOwnerType;
-        }
-    }
-
-    internal string CachedOwnerTypeReference => cachedOwnerTypeReference;
-
-    internal void SetCachedOwnerTypeReference(string typeRef)
-    {
-        cachedOwnerTypeReference = typeRef;
-        _cachedOwnerType = null;
+        get => typeName;
+        internal set => typeName = value;
     }
 
     public ComponentGuid() {}
 
-    public ComponentGuid(string gameObjectId, GameObject gameObject, string componentId, Component component)
+    public ComponentGuid(string gameObjectId, GameObject gameObject, string componentId, Component component,
+        string componentTypeName)
     {
         globalGameObjectId = gameObjectId;
         globalComponentId = componentId;
         owningGameObject = gameObject;
         cachedComponent = component;
-
-        if (cachedComponent)
-        {
-            cachedOwnerTypeReference = cachedComponent.GetType().FullName + ", " +
-                                       cachedComponent.GetType().Assembly.GetName().Name;
-        }
+        typeName = cachedComponent ? cachedComponent.GetType().Name : componentTypeName;
     }
 
     public bool IsRootComponent()
     {
-        return !string.IsNullOrEmpty(globalGameObjectId) && string.IsNullOrEmpty(globalComponentId) && string.IsNullOrEmpty(cachedOwnerTypeReference);
-    }
-
-    public Type GetOwningType()
-    {
-        if (IsRootComponent())
-        {
-            return typeof(GameObject);
-        }
-
-        return cachedComponent ? cachedComponent.GetType() : CachedOwnerType;
+        return !string.IsNullOrEmpty(globalGameObjectId) && string.IsNullOrEmpty(globalComponentId) && string.IsNullOrEmpty(typeName);
     }
 #endif
 
+    /// <summary>
+    ///     True when the component this guid was assigned to no longer exists (or was unbound by the user).
+    ///     The guid is kept so it can be rebound to a component, or deleted explicitly.
+    /// </summary>
+    public bool IsOrphaned => !cachedComponent;
+
     public bool IsTypeOrSubclassOf(Type type)
     {
-        return cachedComponent.GetType() == type || cachedComponent.GetType().IsSubclassOf(type);
+        return cachedComponent && type.IsAssignableFrom(cachedComponent.GetType());
     }
 
     public bool IsTypeOrSubclassOf<T>() where T : Component
     {
-        return cachedComponent.GetType() == typeof(T) || cachedComponent.GetType().IsSubclassOf(typeof(T));
+        return cachedComponent && cachedComponent is T;
     }
 
     public bool Equals(ComponentGuid other)

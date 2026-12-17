@@ -7,13 +7,10 @@ using System.Linq;
 using System.Reflection;
 using Unity.Profiling;
 using UnityEditor;
-using UnityEditor.Search;
 using UnityEditor.UIElements;
 using UnityEngine;
-using UnityEngine.Search;
 using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
-using ObjectField = UnityEditor.UIElements.ObjectField;
 
 [CustomEditor(typeof(GuidComponent))]
 public class GuidComponentDrawer : Editor
@@ -43,7 +40,6 @@ public class GuidComponentDrawer : Editor
     // https://discussions.unity.com/t/editorguilayout-foldout-no-way-to-remember-state/36422/6
     private SerializedProperty _transformGuidProp;
     private SerializedProperty _componentGuidsProp;
-    private SerializedProperty _orphanedGuidsProp;
 
     public override VisualElement CreateInspectorGUI()
     {
@@ -66,7 +62,6 @@ public class GuidComponentDrawer : Editor
 
         _transformGuidProp = serializedObject.FindProperty(nameof(GuidComponent.transformGuid));
         _componentGuidsProp = serializedObject.FindProperty(nameof(GuidComponent.componentGuids));
-        _orphanedGuidsProp = serializedObject.FindProperty(nameof(GuidComponent.orphanedComponentGuids));
         _guidComp = (GuidComponent)serializedObject.targetObject;
 
         CreateHeaderGUI(root);
@@ -158,60 +153,14 @@ public class GuidComponentDrawer : Editor
 
     private void ChangesPublished(ref ObjectChangeEventStream stream)
     {
+        // Orphaned guids need no bookkeeping here: an entry whose component was removed simply reads as orphaned
+        // (ComponentGuid.IsOrphaned), so any structure/property change only requires redrawing the list.
         bool needsComponentListRebuilding = false;
-        bool needsOrphanCheck = false;
-        for (int i = 0; i < stream.length; ++i)
+        for (int i = 0; i < stream.length && !needsComponentListRebuilding; ++i)
         {
             ObjectChangeKind type = stream.GetEventType(i);
-            switch (type)
-            {
-                case ObjectChangeKind.ChangeGameObjectStructure: // Component added/removed.
-                    stream.GetChangeGameObjectStructureEvent(i,
-                        out ChangeGameObjectStructureEventArgs structureArgs);
-                    if (_guidComp && structureArgs.entityId == _guidComp.gameObject.GetEntityId())
-                    {
-                        needsOrphanCheck = true;
-                    }
-
-                    needsComponentListRebuilding = true;
-                    break;
-                case ObjectChangeKind.ChangeGameObjectOrComponentProperties: // Properties or component order changed.
-                    needsComponentListRebuilding = true;
-                    break;
-            }
-        }
-
-        // Orphan guids if respective component is removed from owning game object.
-        if (needsOrphanCheck && _guidComp)
-        {
-            var missing = new List<ComponentGuid>();
-            foreach (ComponentGuid componentGuid in _guidComp.componentGuids)
-            {
-                if (!componentGuid.CachedComponent)
-                {
-                    missing.Add(componentGuid);
-                }
-            }
-
-            if (missing.Count > 0)
-            {
-                serializedObject.Update();
-                foreach (ComponentGuid componentGuid in missing)
-                {
-                    int idx = FindComponentGuidIndex(_componentGuidsProp, componentGuid);
-                    if (idx >= 0)
-                    {
-                        MoveArrayElement(_componentGuidsProp, idx, _orphanedGuidsProp);
-                    }
-                }
-
-                foreach (ComponentGuid componentGuid in missing)
-                {
-                    GuidComponent.MappingsHandler?.OrphanGuid(componentGuid);
-                }
-
-                serializedObject.ApplyModifiedProperties();
-            }
+            needsComponentListRebuilding = type == ObjectChangeKind.ChangeGameObjectStructure || // Component added/removed.
+                                           type == ObjectChangeKind.ChangeGameObjectOrComponentProperties; // Properties or component order changed.
         }
 
         if (needsComponentListRebuilding && _guidComp && _componentGUIDsContainer != null)
@@ -220,154 +169,41 @@ public class GuidComponentDrawer : Editor
         }
     }
 
+    private const string OrphanTooltip =
+        "Orphaned: the component this guid was assigned to is missing.\n" +
+        "Rebind it to a component on this GameObject, or delete the guid.";
+
     private void RebuildGuidList(VisualElement parent)
     {
-        _componentGUIDsContainer.Clear();
-        var assignedGuids = new List<Component>();
+        parent.Clear();
 
-        // -------------------
-        // Build Assigned List
-        // -------------------
+        var rows = new List<(VisualElement element, int index)>();
+        var boundComponents = new HashSet<Component>();
+        var orphanedGuids = new List<ComponentGuid>();
 
-        var elements = new List<(VisualElement element, int index)>();
         foreach (ComponentGuid componentGuid in _guidComp.GetComponentGuids())
         {
-            if (!componentGuid.CachedComponent)
+            if (componentGuid.IsOrphaned)
             {
+                orphanedGuids.Add(componentGuid);
                 continue;
             }
 
-            assignedGuids.Add(componentGuid.CachedComponent);
-
-            VisualElement element = new VisualElement
-            {
-                style = { flexDirection = FlexDirection.Row }
-            };
-#if COMPONENT_NAMES
-            TextField labelFieldComponentGuid = new TextField($"{componentGuid.CachedComponent.GetName()}");
-#else
-            TextField labelFieldComponentGuid =
-                new TextField($"{ObjectNames.NicifyVariableName(componentGuid.CachedComponent.GetType().Name)}");
-#endif
-
-            labelFieldComponentGuid.isDelayed = true;
-            labelFieldComponentGuid.isReadOnly = true;
-            labelFieldComponentGuid.style.flexGrow = 1;
-
-            labelFieldComponentGuid.AddToClassList(TextField.alignedFieldUssClassName);
-            labelFieldComponentGuid.AddToClassList("guid-component__guid-text-field");
-            labelFieldComponentGuid.SetValueWithoutNotify(componentGuid.serializableGuid.ToString());
-
-            Image icon = new Image
-            {
-                image = EditorGUIUtility.ObjectContent(null, componentGuid.CachedComponent.GetType()).image,
-                name = "guid-component-icon"
-            };
-
-            Button button = new Button
-            {
-                name = "guid-component-button",
-                tooltip = "Orphan Guid",
-                style =
-                {
-                    backgroundImage = (StyleBackground)EditorGUIUtility.IconContent("Toolbar Minus").image
-                }
-            };
-            button.AddToClassList("remove-button");
-
-            button.clickable.clicked += () =>
-            {
-                serializedObject.Update();
-
-                int idx = FindComponentGuidIndex(_componentGuidsProp, componentGuid);
-                if (idx >= 0)
-                {
-                    MoveArrayElement(_componentGuidsProp, idx, _orphanedGuidsProp);
-                    GuidComponent.MappingsHandler?.OrphanGuid(componentGuid);
-
-                    serializedObject.ApplyModifiedProperties();
-                    Undo.SetCurrentGroupName("Orphan Guid from Component");
-                }
-            };
-            labelFieldComponentGuid.contentContainer.Add(button);
-
-            element.Add(icon);
-            element.Add(labelFieldComponentGuid);
-
-            elements.Add((element, componentGuid.CachedComponent.GetComponentIndex()));
+            boundComponents.Add(componentGuid.CachedComponent);
+            rows.Add((CreateBoundRow(componentGuid), componentGuid.CachedComponent.GetComponentIndex()));
         }
 
-        // ------------------------------
-        // Build Candidate/Available List
-        // ------------------------------
-
-        var candidateGuids = _guidComp.GetComponents<Component>().ToList();
-        candidateGuids.RemoveAll(component =>
-            GuidComponentExcluders.Excluders.Contains(component.GetType()) || assignedGuids.Contains(component));
-
-        // Look for new components on the GameObject. Exclude component types specified in GuidComponentExcluders.
-        foreach (Component component in candidateGuids)
+        foreach (Component component in GetUnboundComponents(boundComponents))
         {
-            VisualElement element = new VisualElement
-            {
-                style = { flexDirection = FlexDirection.Row }
-            };
-#if COMPONENT_NAMES
-            TextField labelFieldComponentGuid = new TextField($"{component.GetName()}");
-#else
-            TextField labelFieldComponentGuid =
-                new TextField($"{ObjectNames.NicifyVariableName(component.GetType().Name)}");
-#endif
-
-            labelFieldComponentGuid.enabledSelf = false;
-            labelFieldComponentGuid.isReadOnly = true;
-            labelFieldComponentGuid.style.flexGrow = 1;
-            labelFieldComponentGuid.AddToClassList(TextField.alignedFieldUssClassName);
-
-            Image icon = new Image
-            {
-                image = EditorGUIUtility.ObjectContent(null, component.GetType()).image,
-                name = "guid-component-icon"
-            };
-
-            Button button = new Button
-            {
-                name = "guid-component-button",
-                tooltip = "Assign Guid",
-                style = { backgroundImage = (StyleBackground)EditorGUIUtility.IconContent("Toolbar Plus").image }
-            };
-            button.AddToClassList("add-button");
-
-            button.clickable.clicked += () =>
-            {
-                serializedObject.Update();
-
-                int newIndex = _componentGuidsProp.arraySize;
-                _componentGuidsProp.InsertArrayElementAtIndex(newIndex);
-                AddNewGuid(_componentGuidsProp.GetArrayElementAtIndex(newIndex), component, _guidComp.gameObject);
-
-                Undo.SetCurrentGroupName("Assign Guid to Component");
-                serializedObject.ApplyModifiedProperties();
-            };
-
-            element.Add(icon);
-            element.Add(labelFieldComponentGuid);
-            element.Add(button);
-
-            elements.Add((element, component.GetComponentIndex()));
+            rows.Add((CreateCandidateRow(component), component.GetComponentIndex()));
         }
 
-        elements = elements.OrderBy(element => element.index).ToList();
-        foreach ((VisualElement element, int index) elementEntry in elements)
+        foreach ((VisualElement element, int index) row in rows.OrderBy(row => row.index))
         {
-            parent.Add(elementEntry.element);
+            parent.Add(row.element);
         }
 
-        // -------------------
-        // Build Orphaned List
-        // -------------------
-
-        if (_guidComp.orphanedComponentGuids.Count > 0)
+        if (orphanedGuids.Count > 0)
         {
             VisualElement separator = new VisualElement
             {
@@ -378,190 +214,289 @@ public class GuidComponentDrawer : Editor
             parent.Add(separator);
         }
 
-        foreach (ComponentGuid orphanedGuid in _guidComp.orphanedComponentGuids)
+        foreach (ComponentGuid orphanedGuid in orphanedGuids)
         {
-            Type orphanOwnerType = orphanedGuid.GetOwningType();
-            string tooltip = "Orphaned: Cannot find owner.\nAssign new component or remove this guid.";
-            VisualElement element = new VisualElement
-            {
-                style =
-                {
-                    flexDirection = FlexDirection.Row,
-                    alignItems = Align.Center,
-                    marginTop = 1,
-                    marginBottom = 1
-                }
-            };
-
-            ObjectField objectFieldOrphanedGuid = new ObjectField
-            {
-                tooltip = tooltip,
-                objectType = orphanOwnerType
-            };
-
-            objectFieldOrphanedGuid.name = "error-guid-orphaned-object-field";
-
-            objectFieldOrphanedGuid.RegisterCallback<DragUpdatedEvent>(evt =>
-            {
-                Component draggedObject = DragAndDrop.objectReferences[0] as Component;
-                if (!draggedObject || !IsChildOf(draggedObject.gameObject, _guidComp.gameObject) ||
-                    draggedObject.GetType() != orphanOwnerType ||
-                    _guidComp.GetGuid(draggedObject) != Guid.Empty)
-                {
-                    DragAndDrop.visualMode = DragAndDropVisualMode.Rejected;
-                    evt.StopImmediatePropagation();
-                }
-            }, TrickleDown.TrickleDown);
-
-            objectFieldOrphanedGuid.RegisterCallback<DragPerformEvent>(evt =>
-            {
-                Component draggedObject = DragAndDrop.objectReferences[0] as Component;
-                if (draggedObject && IsChildOf(draggedObject.gameObject, _guidComp.gameObject) &&
-                    draggedObject.GetType() == orphanOwnerType)
-                {
-                    serializedObject.Update();
-
-                    int idx = FindComponentGuidIndex(_orphanedGuidsProp, orphanedGuid);
-                    if (idx >= 0)
-                    {
-                        MoveArrayElement(_orphanedGuidsProp, idx, _componentGuidsProp);
-                        SetGuidFields(
-                            _componentGuidsProp.GetArrayElementAtIndex(_componentGuidsProp.arraySize - 1),
-                            draggedObject, _guidComp.gameObject);
-
-                        serializedObject.ApplyModifiedProperties();
-                        Undo.SetCurrentGroupName("Adopt Orphaned Guid");
-                    }
-
-                    evt.StopImmediatePropagation();
-                }
-            }, TrickleDown.TrickleDown);
-
-            // Override the object selector with our custom one.
-            VisualElement oldObjectSelector = objectFieldOrphanedGuid.Q(null, ObjectField.selectorUssClassName);
-            VisualElement objectSelector = new VisualElement();
-            objectSelector.AddToClassList(ObjectField.selectorUssClassName);
-
-            oldObjectSelector.parent.Add(objectSelector);
-            oldObjectSelector.RemoveFromHierarchy();
-
-            objectSelector.RegisterCallback<MouseUpEvent>(evt =>
-            {
-                if (evt.button == 0)
-                {
-                    SetupComponentPicker(objectFieldOrphanedGuid, orphanedGuid);
-                    evt.StopPropagation();
-                }
-            });
-
-            TextField labelFieldComponentGuid = new TextField
-            {
-                isReadOnly = true,
-                style =
-                {
-                    flexGrow = 1
-                },
-                tooltip = tooltip
-            };
-            labelFieldComponentGuid.name = "error-guid-orphaned-label";
-            labelFieldComponentGuid.value = orphanedGuid.serializableGuid.ToString();
-            labelFieldComponentGuid.AddToClassList("guid-component__guid-text-field");
-
-            // Ugly hack so the label section is aligned, if label is empty it won't call the align functions.
-            CustomLabelField customField = new CustomLabelField(" ");
-            customField.style.flexGrow = 1;
-            customField.labelElement.style.flexDirection = FlexDirection.Row;
-            customField.labelElement.name = "error-guid-orphaned-field";
-            customField.labelElement.tooltip = tooltip;
-
-            customField.SetCustomLabel(objectFieldOrphanedGuid);
-            customField.SetCustomContent(labelFieldComponentGuid);
-
-            Button button = new Button
-            {
-                name = "guid-component-button",
-                tooltip = "Delete Orphaned Guid",
-                style =
-                {
-                    backgroundImage = (StyleBackground)EditorGUIUtility.IconContent("Close").image
-                }
-            };
-            button.AddToClassList("remove-button");
-
-            button.clickable.clicked += () =>
-            {
-                serializedObject.Update();
-
-                int idx = FindComponentGuidIndex(_orphanedGuidsProp, orphanedGuid);
-                if (idx >= 0)
-                {
-                    Undo.SetCurrentGroupName("Remove Orphaned Guid");
-                    GuidComponent.MappingsHandler?.RemoveOrphanedGuid(orphanedGuid);
-                    _orphanedGuidsProp.DeleteArrayElementAtIndex(idx);
-
-                    serializedObject.ApplyModifiedProperties();
-                }
-            };
-            labelFieldComponentGuid.contentContainer.Add(button);
-
-            Image icon = new Image { image = EditorGUIUtility.IconContent("Error").image };
-            icon.name = "guid-component-icon";
-            element.Add(icon);
-            element.Add(customField);
-
-            parent.Add(element);
+            parent.Add(CreateOrphanRow(orphanedGuid));
         }
     }
 
-    private static int FindComponentGuidIndex(SerializedProperty arrayProp, ComponentGuid target)
+    // Components on this GameObject that can be given a guid: not excluded, not a missing script, and not bound already.
+    private IEnumerable<Component> GetUnboundComponents(HashSet<Component> boundComponents)
+    {
+        foreach (Component component in _guidComp.GetComponents<Component>())
+        {
+            // Missing scripts show up as null entries.
+            if (!component || boundComponents.Contains(component))
+            {
+                continue;
+            }
+
+            Type componentType = component.GetType();
+            if (GuidComponentExcluders.Excluders.Exists(excluded => excluded.IsAssignableFrom(componentType)))
+            {
+                continue;
+            }
+
+            yield return component;
+        }
+    }
+
+    private static string GetComponentLabel(Component component)
+    {
+#if COMPONENT_NAMES
+        return component.GetName();
+#else
+        return ObjectNames.NicifyVariableName(component.GetType().Name);
+#endif
+    }
+
+    private static string GetTypeLabel(string typeName)
+    {
+        return string.IsNullOrEmpty(typeName) ? "Unknown Component" : ObjectNames.NicifyVariableName(typeName);
+    }
+
+    private static VisualElement CreateRow()
+    {
+        return new VisualElement
+        {
+            style = { flexDirection = FlexDirection.Row }
+        };
+    }
+
+    private static Image CreateIcon(Texture image)
+    {
+        return new Image
+        {
+            image = image,
+            name = "guid-component-icon"
+        };
+    }
+
+    private static Button CreateRowButton(string tooltip, string iconName, string className, Action onClick)
+    {
+        Button button = new Button(onClick)
+        {
+            name = "guid-component-button",
+            tooltip = tooltip,
+            style = { backgroundImage = (StyleBackground)EditorGUIUtility.IconContent(iconName).image }
+        };
+        button.AddToClassList(className);
+        return button;
+    }
+
+    private VisualElement CreateBoundRow(ComponentGuid componentGuid)
+    {
+        VisualElement element = CreateRow();
+
+        TextField guidField = new TextField(GetComponentLabel(componentGuid.CachedComponent))
+        {
+            isDelayed = true,
+            isReadOnly = true,
+            style = { flexGrow = 1 }
+        };
+        guidField.AddToClassList(TextField.alignedFieldUssClassName);
+        guidField.AddToClassList("guid-component__guid-text-field");
+        guidField.SetValueWithoutNotify(componentGuid.serializableGuid.ToString());
+
+        SerializableGuid guid = componentGuid.serializableGuid;
+        guidField.contentContainer.Add(CreateRowButton(
+            "Unbind Guid\nThe guid is kept as orphaned, so it can be rebound later.", "Toolbar Minus",
+            "remove-button", () => UnbindGuid(guid)));
+
+        element.Add(CreateIcon(EditorGUIUtility.ObjectContent(null, componentGuid.CachedComponent.GetType()).image));
+        element.Add(guidField);
+        return element;
+    }
+
+    private VisualElement CreateCandidateRow(Component component)
+    {
+        VisualElement element = CreateRow();
+
+        TextField labelField = new TextField(GetComponentLabel(component))
+        {
+            enabledSelf = false,
+            isReadOnly = true,
+            style = { flexGrow = 1 }
+        };
+        labelField.AddToClassList(TextField.alignedFieldUssClassName);
+
+        element.Add(CreateIcon(EditorGUIUtility.ObjectContent(null, component.GetType()).image));
+        element.Add(labelField);
+        element.Add(CreateRowButton("Assign Guid", "Toolbar Plus", "add-button", () => AssignNewGuid(component)));
+        return element;
+    }
+
+    private VisualElement CreateOrphanRow(ComponentGuid orphanedGuid)
+    {
+        VisualElement element = CreateRow();
+        element.tooltip = OrphanTooltip;
+
+        TextField guidField = new TextField($"{GetTypeLabel(orphanedGuid.TypeName)} (missing)")
+        {
+            isReadOnly = true,
+            style = { flexGrow = 1 }
+        };
+        guidField.AddToClassList(TextField.alignedFieldUssClassName);
+        guidField.AddToClassList("guid-component__guid-text-field");
+        guidField.AddToClassList("guid-component__orphan");
+        guidField.SetValueWithoutNotify(orphanedGuid.serializableGuid.ToString());
+
+        SerializableGuid guid = orphanedGuid.serializableGuid;
+        string typeName = orphanedGuid.TypeName;
+
+        Button rebindButton = null;
+        rebindButton = CreateRowButton("Rebind Guid to a Component", "_Popup", "remove-button",
+            () => ShowRebindMenu(rebindButton, guid, typeName));
+        rebindButton.AddToClassList("rebind-button");
+
+        guidField.contentContainer.Add(rebindButton);
+        guidField.contentContainer.Add(CreateRowButton("Delete Orphaned Guid", "Close", "remove-button",
+            () => DeleteGuid(guid)));
+
+        element.Add(CreateIcon(EditorGUIUtility.IconContent("Error").image));
+        element.Add(guidField);
+        return element;
+    }
+
+    private void ShowRebindMenu(VisualElement anchor, SerializableGuid guid, string typeName)
+    {
+        var boundComponents = new HashSet<Component>();
+        foreach (ComponentGuid componentGuid in _guidComp.componentGuids)
+        {
+            if (!componentGuid.IsOrphaned)
+            {
+                boundComponents.Add(componentGuid.CachedComponent);
+            }
+        }
+
+        var candidates = GetUnboundComponents(boundComponents).ToList();
+        var matching = candidates.Where(c => c.GetType().Name == typeName).ToList();
+        var others = candidates.Where(c => c.GetType().Name != typeName).ToList();
+
+        GenericMenu menu = new GenericMenu();
+        if (candidates.Count == 0)
+        {
+            menu.AddDisabledItem(new GUIContent("No unassigned components on this GameObject"));
+        }
+
+        AddRebindItems(menu, matching, candidates, guid, typeName);
+        if (matching.Count > 0 && others.Count > 0)
+        {
+            menu.AddSeparator("");
+        }
+
+        AddRebindItems(menu, others, candidates, guid, typeName);
+        menu.DropDown(anchor.worldBound);
+    }
+
+    private void AddRebindItems(GenericMenu menu, List<Component> components, List<Component> allCandidates,
+        SerializableGuid guid, string typeName)
+    {
+        foreach (Component component in components)
+        {
+            string label = GetComponentLabel(component);
+            // Disambiguate several components of the same type by their position on the GameObject.
+            if (allCandidates.Count(c => c.GetType() == component.GetType()) > 1)
+            {
+                label += $" (#{component.GetComponentIndex()})";
+            }
+
+            menu.AddItem(new GUIContent(label), false, () => RebindGuid(guid, typeName, component));
+        }
+    }
+
+    private void AssignNewGuid(Component component)
+    {
+        serializedObject.Update();
+
+        int newIndex = _componentGuidsProp.arraySize;
+        _componentGuidsProp.InsertArrayElementAtIndex(newIndex);
+        SerializedProperty elementProp = _componentGuidsProp.GetArrayElementAtIndex(newIndex);
+        elementProp.FindPropertyRelative("serializableGuid").boxedValue = SerializableGuid.Empty;
+        SetGuidFields(elementProp, component, _guidComp.gameObject);
+
+        Undo.SetCurrentGroupName("Assign Guid to Component");
+        serializedObject.ApplyModifiedProperties();
+    }
+
+    private void UnbindGuid(SerializableGuid guid)
+    {
+        serializedObject.Update();
+
+        int idx = FindComponentGuidIndex(_componentGuidsProp, guid);
+        if (idx >= 0)
+        {
+            _componentGuidsProp.GetArrayElementAtIndex(idx).FindPropertyRelative("cachedComponent")
+                .objectReferenceValue = null;
+
+            serializedObject.ApplyModifiedProperties();
+            Undo.SetCurrentGroupName("Unbind Guid from Component");
+        }
+    }
+
+    private void RebindGuid(SerializableGuid guid, string previousTypeName, Component component)
+    {
+        if (!_guidComp || !component)
+        {
+            return;
+        }
+
+        string newTypeName = component.GetType().Name;
+        if (!string.IsNullOrEmpty(previousTypeName) && previousTypeName != newTypeName &&
+            !EditorUtility.DisplayDialog("Rebind Guid",
+                $"This guid was assigned to a {GetTypeLabel(previousTypeName)}, but {GetTypeLabel(newTypeName)} is a different type.\n\n" +
+                $"GuidReference fields pointing at this guid that expect a {GetTypeLabel(previousTypeName)} " +
+                "will stop resolving if the new component is not of that type.\n\nRebind anyway?",
+                "Rebind", "Cancel"))
+        {
+            return;
+        }
+
+        serializedObject.Update();
+
+        int idx = FindComponentGuidIndex(_componentGuidsProp, guid);
+        if (idx >= 0)
+        {
+            SetGuidFields(_componentGuidsProp.GetArrayElementAtIndex(idx), component, _guidComp.gameObject);
+
+            serializedObject.ApplyModifiedProperties();
+            Undo.SetCurrentGroupName("Rebind Guid to Component");
+        }
+    }
+
+    private void DeleteGuid(SerializableGuid guid)
+    {
+        serializedObject.Update();
+
+        int idx = FindComponentGuidIndex(_componentGuidsProp, guid);
+        if (idx >= 0)
+        {
+            // Remove from the mappings first, otherwise reconciliation in OnValidate would restore the entry.
+            ComponentGuid componentGuid = _guidComp.componentGuids.Find(g => g.serializableGuid == guid);
+            if (componentGuid != null)
+            {
+                GuidComponent.MappingsHandler?.RemoveComponentGuid(componentGuid);
+            }
+
+            _componentGuidsProp.DeleteArrayElementAtIndex(idx);
+
+            serializedObject.ApplyModifiedProperties();
+            Undo.SetCurrentGroupName("Delete Orphaned Guid");
+        }
+    }
+
+    private static int FindComponentGuidIndex(SerializedProperty arrayProp, SerializableGuid guid)
     {
         for (int i = 0; i < arrayProp.arraySize; i++)
         {
-            SerializedProperty element = arrayProp.GetArrayElementAtIndex(i);
-            SerializedProperty guidProp = element.FindPropertyRelative("serializableGuid");
-            if ((SerializableGuid)guidProp.boxedValue == target.serializableGuid)
+            SerializedProperty guidProp = arrayProp.GetArrayElementAtIndex(i).FindPropertyRelative("serializableGuid");
+            if ((SerializableGuid)guidProp.boxedValue == guid)
             {
                 return i;
             }
         }
 
         return -1;
-    }
-
-    private static void CopyComponentGuidProperties(SerializedProperty source, SerializedProperty dest)
-    {
-        dest.FindPropertyRelative("serializableGuid").boxedValue =
-            source.FindPropertyRelative("serializableGuid").boxedValue;
-
-        dest.FindPropertyRelative("cachedComponent").objectReferenceValue =
-            source.FindPropertyRelative("cachedComponent").objectReferenceValue;
-        dest.FindPropertyRelative("owningGameObject").objectReferenceValue =
-            source.FindPropertyRelative("owningGameObject").objectReferenceValue;
-        dest.FindPropertyRelative("globalGameObjectId").stringValue =
-            source.FindPropertyRelative("globalGameObjectId").stringValue;
-        dest.FindPropertyRelative("globalComponentId").stringValue =
-            source.FindPropertyRelative("globalComponentId").stringValue;
-        dest.FindPropertyRelative("cachedOwnerTypeReference").stringValue =
-            source.FindPropertyRelative("cachedOwnerTypeReference").stringValue;
-    }
-
-    private static void MoveArrayElement(SerializedProperty sourceArray, int sourceIndex,
-        SerializedProperty destArray)
-    {
-        SerializedProperty source = sourceArray.GetArrayElementAtIndex(sourceIndex);
-        int destIndex = destArray.arraySize;
-        destArray.InsertArrayElementAtIndex(destIndex);
-
-        SerializedProperty dest = destArray.GetArrayElementAtIndex(destIndex);
-        CopyComponentGuidProperties(source, dest);
-        sourceArray.DeleteArrayElementAtIndex(sourceIndex);
-    }
-
-    private static void AddNewGuid(SerializedProperty elementProp, Component newOwner,
-        GameObject owningGameObject)
-    {
-        elementProp.FindPropertyRelative("serializableGuid").boxedValue = SerializableGuid.Empty;
-        SetGuidFields(elementProp, newOwner, owningGameObject);
     }
 
     // Duplicate logic from ComponentGuid.CachedComponent & ComponentGuid.OwningGameObject property setters to work
@@ -601,132 +536,7 @@ public class GuidComponentDrawer : Editor
             elementProp.FindPropertyRelative("globalGameObjectId").stringValue = string.Empty;
         }
 
-        elementProp.FindPropertyRelative("cachedOwnerTypeReference").stringValue =
-            newOwner.GetType().FullName + ", " + newOwner.GetType().Assembly.GetName().Name;
-    }
-
-    private void SetupComponentPicker(ObjectField objectField,
-        ComponentGuid orphanedGuid)
-    {
-        SearchProvider searchProvider = new SearchProvider("local_components", "Local Components")
-        {
-            showDetailsOptions = ShowDetailsOptions.None,
-            fetchItems = (context, items, provider) =>
-                ComponentPickerFetchItemsHandler(context, provider, objectField, orphanedGuid),
-            fetchThumbnail = (item, context) => item.thumbnail,
-            fetchLabel = (item, context) => item.label,
-            fetchDescription = (item, searchContext) => item.description,
-            toObject = (item, type) => item.data as Component,
-            active = true
-        };
-
-        SearchContext context = SearchService.CreateContext(searchProvider);
-        context.wantsMore = true;
-
-        SearchViewState viewState = new SearchViewState(context,
-            SearchViewFlags.ObjectPicker | SearchViewFlags.CompactView | SearchViewFlags.DisableInspectorPreview |
-            SearchViewFlags.HideSearchBar)
-        {
-            windowTitle = new GUIContent($"{_guidComp.gameObject.name} Component Selector"),
-            title = "Component",
-            selectHandler = (item, cancelled) => ComponentPickerSelectHandler(item, cancelled, objectField),
-            trackingHandler = item => ComponentPickerTrackingHandler(item, objectField),
-            position = SearchUtils.GetMainWindowCenteredPosition(new Vector2(600, 400)),
-            hideTabs = true,
-            group = "all",
-            queryBuilderEnabled = false
-        };
-
-        SearchService.ShowPicker(viewState);
-    }
-
-    private class ObjectSearchPayload
-    {
-        public ComponentGuid OrphanedGuid;
-        public Component Component;
-        public ObjectField ObjectField;
-    }
-
-    private IEnumerable<SearchItem> ComponentPickerFetchItemsHandler(SearchContext searchContext,
-        SearchProvider searchProvider, ObjectField objectField,
-        ComponentGuid orphanedGuid)
-    {
-        if (_guidComp.gameObject == null)
-        {
-            yield break;
-        }
-
-        Type orphanOwnerType = orphanedGuid.GetOwningType();
-        int index = 0;
-        foreach (Component component in _guidComp.GetComponents<Component>())
-        {
-            if (GuidComponentExcluders.Excluders.Contains(component.GetType()))
-            {
-                continue;
-            }
-
-            if (_guidComp.componentGuids.Exists(guid => guid.CachedComponent == component) ||
-                component.GetType() != orphanOwnerType)
-            {
-                continue;
-            }
-
-            yield return searchProvider.CreateItem(searchContext, component.GetEntityId().ToString(), index++,
-                component.GetType().Name,
-                component.GetType().Name,
-                (Texture2D)EditorGUIUtility.ObjectContent(null, component.GetType()).image,
-                new ObjectSearchPayload
-                    { Component = component, OrphanedGuid = orphanedGuid, ObjectField = objectField });
-        }
-    }
-
-    private void ComponentPickerSelectHandler(SearchItem searchItem, bool canceled, ObjectField objectField)
-    {
-        if (canceled || searchItem != null && searchItem.data == null)
-        {
-            objectField.value = null;
-            return;
-        }
-
-        if (searchItem is { data: ObjectSearchPayload searchPayload } && searchPayload.Component != null)
-        {
-            serializedObject.Update();
-
-            int idx = FindComponentGuidIndex(_orphanedGuidsProp, searchPayload.OrphanedGuid);
-            if (idx >= 0)
-            {
-                MoveArrayElement(_orphanedGuidsProp, idx, _componentGuidsProp);
-                SetGuidFields(
-                    _componentGuidsProp.GetArrayElementAtIndex(_componentGuidsProp.arraySize - 1),
-                    searchPayload.Component, _guidComp.gameObject);
-
-                serializedObject.ApplyModifiedProperties();
-                Undo.SetCurrentGroupName("Adopt Orphaned Guid");
-            }
-        }
-    }
-
-    private static void ComponentPickerTrackingHandler(SearchItem searchItem, ObjectField objectField)
-    {
-        if (searchItem.data is ObjectSearchPayload searchPayload && searchPayload.Component != null)
-        {
-            searchPayload.ObjectField.value = searchPayload.Component;
-        }
-        else
-        {
-            objectField.value = null;
-        }
-    }
-
-    // Helper method: checks if candidate is a child of parent
-    private bool IsChildOf(GameObject candidate, GameObject parent)
-    {
-        if (candidate == null || parent == null)
-        {
-            return false;
-        }
-
-        return candidate.transform.IsChildOf(parent.transform);
+        elementProp.FindPropertyRelative("typeName").stringValue = newOwner.GetType().Name;
     }
 
     // ---- Header GUI ----

@@ -22,15 +22,9 @@ public class GuidManagerEditor
             GuidMappingsDebugWindow.RebuildWindow();
         }
 
-        public void OrphanGuid(ComponentGuid componentGuid)
+        public void RemoveComponentGuid(ComponentGuid componentGuid)
         {
-            OrphanGuid_Impl(componentGuid);
-            GuidMappingsDebugWindow.RebuildWindow();
-        }
-
-        public void RemoveOrphanedGuid(ComponentGuid componentGuid)
-        {
-            RemoveOrphanedGuid_Impl(componentGuid);
+            RemoveComponentGuid_Impl(componentGuid);
             GuidMappingsDebugWindow.RebuildWindow();
         }
 
@@ -78,29 +72,17 @@ public class GuidManagerEditor
                 OwningGameObject = component.gameObject
             };
             component.componentGuids.Clear();
-            component.orphanedComponentGuids.Clear();
 
             ProcessComponentGuid(component, component.transformGuid, mappings);
         }
 
+        // Orphaned entries (missing component) are processed too, so the mappings keep their guid.
         foreach (ComponentGuid cg in component.componentGuids)
         {
             ProcessComponentGuid(component, cg, mappings);
         }
 
-        foreach (ComponentGuid orphan in component.orphanedComponentGuids)
-        {
-            if (!string.IsNullOrEmpty(orphan.GlobalGameObjectId))
-            {
-                mappings.CacheOrphan(orphan.GlobalGameObjectId, new GuidMappings.OrphanGuidItem
-                {
-                    guid = orphan.serializableGuid,
-                    ownerTypeReference = orphan.CachedOwnerTypeReference
-                });
-            }
-        }
-
-        // Always reconcile: restore entries from GuidMappings that are missing from componentGuids/orphanedComponentGuids.
+        // Always reconcile: restore entries from GuidMappings that are missing from componentGuids.
         // Handles serialized data wipes from paste/revert/reset. No-op when everything is in sync.
         ReconcileComponentGuids(component);
     }
@@ -108,7 +90,21 @@ public class GuidManagerEditor
     private static bool ProcessComponentGuid(GuidComponent guidComponent, ComponentGuid componentGuid, GuidMappings mappings)
     {
         string transformKey = componentGuid.GlobalGameObjectId;
-        string componentKey = componentGuid.IsRootComponent() ? "" : componentGuid.GlobalComponentId;
+        bool isRoot = componentGuid.IsRootComponent();
+        string componentKey = isRoot ? "" : componentGuid.GlobalComponentId;
+
+        // A component entry without a component key cannot be cached (an empty key would be treated as the transform),
+        // but it still needs a guid.
+        if (!isRoot && string.IsNullOrEmpty(componentKey))
+        {
+            if (componentGuid.serializableGuid == SerializableGuid.Empty)
+            {
+                Undo.RecordObject(guidComponent, Undo.GetCurrentGroupName());
+                componentGuid.serializableGuid = SerializableGuid.Create(Guid.NewGuid());
+            }
+
+            return true;
+        }
 
         if (componentGuid.serializableGuid != SerializableGuid.Empty)
         {
@@ -117,11 +113,6 @@ public class GuidManagerEditor
                     CreateGuidItem(componentGuid, componentGuid.serializableGuid)))
             {
                 return false;
-            }
-
-            if (!componentGuid.IsRootComponent())
-            {
-                mappings.RemoveOrphan(transformKey, componentGuid.serializableGuid);
             }
         }
         else
@@ -153,7 +144,8 @@ public class GuidManagerEditor
             cachedComponent = componentGuid.IsRootComponent()
                 ? componentGuid.OwningGameObject.transform
                 : componentGuid.CachedComponent,
-            guid = guid
+            guid = guid,
+            typeName = componentGuid.TypeName
         };
     }
 
@@ -188,34 +180,14 @@ public class GuidManagerEditor
         return false;
     }
 
-    private static void OrphanGuid_Impl(ComponentGuid guid)
+    private static void RemoveComponentGuid_Impl(ComponentGuid componentGuid)
     {
-        if (string.IsNullOrEmpty(guid.GlobalGameObjectId))
+        if (string.IsNullOrEmpty(componentGuid.GlobalGameObjectId) || componentGuid.IsRootComponent())
         {
             return;
         }
 
-        if (guid.IsRootComponent())
-        {
-            return;
-        }
-
-        GetMappings().RemoveComponentByGuid(guid.GlobalGameObjectId, guid.serializableGuid);
-        GetMappings().AddOrphan(guid.GlobalGameObjectId, new GuidMappings.OrphanGuidItem
-        {
-            guid = guid.serializableGuid,
-            ownerTypeReference = guid.CachedOwnerTypeReference
-        });
-    }
-
-    private static void RemoveOrphanedGuid_Impl(ComponentGuid componentGuid)
-    {
-        if (string.IsNullOrEmpty(componentGuid.GlobalGameObjectId))
-        {
-            return;
-        }
-
-        GetMappings().RemoveOrphan(componentGuid.GlobalGameObjectId, componentGuid.serializableGuid);
+        GetMappings().RemoveComponentByGuid(componentGuid.GlobalGameObjectId, componentGuid.serializableGuid);
     }
 
     private static void RemoveComponent_Impl(GuidComponent guidComponent)
@@ -237,10 +209,10 @@ public class GuidManagerEditor
         GetMappings().RemoveRecord(guidComponent.transformGuid.GlobalGameObjectId);
     }
 
-    // Reconciles componentGuids and orphanedComponentGuids against the GuidMappings cache, restoring
-    // any entries that are present in the cache but missing from the component. This handles serialized
-    // data wipes from paste/revert/reset. When everything is in sync, this is a no-op (dict lookup + two
-    // empty-foreach passes with no allocations).
+    // Reconciles componentGuids against the GuidMappings cache, restoring any entries (orphaned or not) that are
+    // present in the cache but missing from the component. This handles serialized data wipes from
+    // paste/revert/reset. Entries are matched by guid, which stays the same when a guid is orphaned or rebound.
+    // When everything is in sync, this is a no-op (dict lookup + one pass with no allocations).
     private static void ReconcileComponentGuids(GuidComponent guidComponent)
     {
         if (string.IsNullOrEmpty(guidComponent.transformGuid.GlobalGameObjectId))
@@ -254,67 +226,28 @@ public class GuidManagerEditor
             return;
         }
 
-        // Assigned guid reconciliation
         List<GuidMappings.GuidItem> missingGuids = null;
         foreach (GuidMappings.GuidItem assignedGuid in record.assignedGuids)
         {
-            if (!assignedGuid.cachedComponent) continue;
-            if (!guidComponent.componentGuids.Exists(g => g.GlobalComponentId == assignedGuid.globalObjectID))
+            if (!guidComponent.componentGuids.Exists(g => g.serializableGuid == assignedGuid.guid))
                 (missingGuids ??= new List<GuidMappings.GuidItem>()).Add(assignedGuid);
         }
 
-        // Orphan reconciliation
-        List<GuidMappings.OrphanGuidItem> missingOrphans = null;
-        foreach (GuidMappings.OrphanGuidItem orphan in record.orphanedGuids)
+        if (missingGuids == null)
         {
-            if (guidComponent.componentGuids.Exists(g => g.serializableGuid == orphan.guid)) continue;
-            if (guidComponent.orphanedComponentGuids.Exists(g => g.serializableGuid == orphan.guid)) continue;
-            (missingOrphans ??= new List<GuidMappings.OrphanGuidItem>()).Add(orphan);
+            return;
         }
 
-        // Restore missing entries
-        if (missingGuids != null)
+        foreach (GuidMappings.GuidItem missing in missingGuids)
         {
-            foreach (GuidMappings.GuidItem missing in missingGuids)
-            {
-                ComponentGuid componentGuid = new ComponentGuid(
-                    record.transformGuid.globalObjectID,
-                    guidComponent.gameObject,
-                    missing.globalObjectID,
-                    missing.cachedComponent);
-                componentGuid.serializableGuid = missing.guid;
-                guidComponent.componentGuids.Add(componentGuid);
-            }
-        }
-
-        if (missingOrphans != null)
-        {
-            foreach (GuidMappings.OrphanGuidItem missing in missingOrphans)
-            {
-                ComponentGuid orphan = new ComponentGuid(
-                    record.transformGuid.globalObjectID,
-                    guidComponent.gameObject,
-                    string.Empty,
-                    null);
-                orphan.serializableGuid = missing.guid;
-                orphan.SetCachedOwnerTypeReference(missing.ownerTypeReference);
-                guidComponent.orphanedComponentGuids.Add(orphan);
-            }
-        }
-
-        // Stale orphan cleanup
-        // Removes from GuidMappings any orphan whose guid was adopted (moved to componentGuids).
-        List<SerializableGuid> staleOrphans = null;
-        foreach (GuidMappings.OrphanGuidItem orphan in record.orphanedGuids)
-        {
-            if (guidComponent.componentGuids.Exists(g => g.serializableGuid == orphan.guid))
-                (staleOrphans ??= new List<SerializableGuid>()).Add(orphan.guid);
-        }
-
-        if (staleOrphans != null)
-        {
-            foreach (SerializableGuid guid in staleOrphans)
-                GetMappings().RemoveOrphan(guidComponent.transformGuid.GlobalGameObjectId, guid);
+            ComponentGuid componentGuid = new ComponentGuid(
+                record.transformGuid.globalObjectID,
+                guidComponent.gameObject,
+                missing.globalObjectID,
+                missing.cachedComponent,
+                missing.typeName);
+            componentGuid.serializableGuid = missing.guid;
+            guidComponent.componentGuids.Add(componentGuid);
         }
     }
 
@@ -407,23 +340,19 @@ public class GuidManagerEditor
             component.transformGuid.GlobalGameObjectId = currentGlobalGameObjectId;
 
             var globalComponentIds = new List<(string oldComponentKey, string newComponentKey)>();
-            for (int index = 0; index < component.componentGuids.Count; index++)
+            // Index 0 of the new GlobalObjectIds is the transformGuid. Orphaned entries (no component) were skipped
+            // when building entityIdList, so they must not advance this index.
+            int newIdIndex = 1;
+            foreach (ComponentGuid compGuid in component.componentGuids)
             {
-                ComponentGuid compGuid = component.componentGuids[index];
                 compGuid.GlobalGameObjectId = currentGlobalGameObjectId;
 
-                string prevComponentId = compGuid.GlobalComponentId;
                 if (compGuid.CachedComponent)
                 {
-                    // +1 because index 0 of the new GlobalObjectIds is the transformGuid.
-                    compGuid.GlobalComponentId = newGlobalObjectIds[index+1].ToString();
+                    string prevComponentId = compGuid.GlobalComponentId;
+                    compGuid.GlobalComponentId = newGlobalObjectIds[newIdIndex++].ToString();
                     globalComponentIds.Add((prevComponentId, compGuid.GlobalComponentId));
                 }
-            }
-
-            foreach (ComponentGuid orphan in component.orphanedComponentGuids)
-            {
-                orphan.GlobalGameObjectId = currentGlobalGameObjectId;
             }
 
             GetMappings().RefreshMapping(prevGlobalGameObjectId, currentGlobalGameObjectId, globalComponentIds);

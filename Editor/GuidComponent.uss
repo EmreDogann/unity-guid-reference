@@ -1,12 +1,3 @@
-CustomLabelField > Label {
-    /* Add extra 1 px to bottom margin, due to off-by-1 pixel offset compared to default fields like Object / Property fields. */
-    margin-bottom: 1px;
-}
-
-CustomLabelField:focus > * > .guid-component__guid-value {
-    color: var(--unity-colors-label-text-focus);
-}
-
 TextField:focus:enabled > #unity-text-input {
     color: var(--unity-colors-label-text-focus);
 }
@@ -95,25 +86,16 @@ TextField > #unity-text-input:hover {
     background-color: var(--unity-colors-slider_groove-background);
 }
 
-#error-guid-orphaned-field {
-    margin-bottom: 0;
-    margin-top: 0;
-    padding-top: 0;
-    padding-bottom: 0;
-    padding-right: 15px;
-}
-
-#error-guid-orphaned-label, #error-guid-orphaned-label > TextInput {
-    margin: 0;
-}
-
-#error-guid-orphaned-label > * > TextElement {
+/* Orphaned guid rows: red label and value, with room for the overlaid rebind + delete buttons. */
+.guid-component__orphan > Label,
+.guid-component__orphan > * > TextElement {
     color: var(--unity-colors-error-text);
-    -unity-font-definition: resource("RobotoMono-Regular SDF");
 }
 
-#error-guid-orphaned-object-field {
-    margin: 0;
-    flex-grow: 1;
-    flex-basis: 0;
+.guid-component__orphan > #unity-text-input {
+    padding-right: 40px;
+}
+
+#guid-component-button.remove-button.rebind-button {
+    right: 20px;
 }

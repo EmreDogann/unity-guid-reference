@@ -200,26 +200,16 @@ public class GuidMappingsDebugWindow : EditorWindow
 
             foreach (GuidMappings.GuidItem guidItem in record.assignedGuids)
             {
+                bool isOrphaned = !guidItem.cachedComponent;
                 children.Add(new TreeViewItemData<TreeItemData>(
-                    guidItem.globalObjectID.GetHashCode(),
+                    (transformKey + ":" + guidItem.guid).GetHashCode(),
                     new TreeItemData
                     {
-                        Kind = ItemKind.ComponentGuid,
-                        Label = ResolveComponentTypeName(guidItem.globalObjectID),
+                        Kind = isOrphaned ? ItemKind.OrphanGuid : ItemKind.ComponentGuid,
+                        Label = isOrphaned
+                            ? guidItem.typeName
+                            : ResolveComponentTypeName(guidItem.globalObjectID),
                         Guid = guidItem.guid.ToString()
-                    }));
-            }
-
-            foreach (GuidMappings.OrphanGuidItem orphan in record.orphanedGuids)
-            {
-                string typeName = ResolveTypeShortName(orphan.ownerTypeReference);
-                children.Add(new TreeViewItemData<TreeItemData>(
-                    (transformKey + ":orphan:" + orphan.guid).GetHashCode(),
-                    new TreeItemData
-                    {
-                        Kind = ItemKind.OrphanGuid,
-                        Label = typeName,
-                        Guid = orphan.guid.ToString()
                     }));
             }
 
@@ -252,17 +242,6 @@ public class GuidMappingsDebugWindow : EditorWindow
 
         Object obj = GlobalObjectId.GlobalObjectIdentifierToObjectSlow(globalObjectId);
         return obj != null ? obj.name : "(unresolved)";
-    }
-
-    private static string ResolveTypeShortName(string assemblyQualifiedName)
-    {
-        if (string.IsNullOrEmpty(assemblyQualifiedName))
-        {
-            return "(unknown type)";
-        }
-
-        Type type = Type.GetType(assemblyQualifiedName);
-        return type != null ? type.Name : assemblyQualifiedName;
     }
 
     private static string ResolveComponentTypeName(string globalObjectIdString)
