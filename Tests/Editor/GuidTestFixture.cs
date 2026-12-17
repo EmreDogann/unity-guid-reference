@@ -9,8 +9,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
     ///     Base class for tests that need saved scenes. Every scene and prefab a test makes lives in
-    ///     <see cref="TempFolder" />, which is deleted after each test. Each helper that stands for a user action
-    ///     records it in its own Undo group, so one <see cref="Undo.PerformUndo" /> undoes exactly that action.
+    ///     <see cref="TempFolder" />. Each helper that stands for a user action records it in its own Undo group.
     /// </summary>
     /// <remarks>
     ///     The test runner starts in an untitled scene, where objects have no <see cref="GlobalObjectId" />.

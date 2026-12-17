@@ -5,7 +5,9 @@ using UnityEngine.SceneManagement;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>Checks that the fixture helpers do what later tests rely on.</summary>
+    /// <summary>
+    ///     Checks that the fixture helpers do what later tests rely on.
+    /// </summary>
     public class GuidTestFixtureTests : GuidTestFixture
     {
         [Test]
