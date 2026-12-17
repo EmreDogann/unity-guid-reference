@@ -286,7 +286,7 @@ public sealed class GuidMappings : ScriptableObject
         Undo.ClearUndo(_instance);
         Instance.Clear();
 
-        foreach (GuidComponent guidComponent in FindObjectsByType<GuidComponent>(FindObjectsSortMode.None))
+        foreach (GuidComponent guidComponent in FindObjectsByType<GuidComponent>())
         {
             guidComponent.OnValidate();
         }

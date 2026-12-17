@@ -168,7 +168,7 @@ public class GuidComponentDrawer : Editor
                 case ObjectChangeKind.ChangeGameObjectStructure: // Component added/removed.
                     stream.GetChangeGameObjectStructureEvent(i,
                         out ChangeGameObjectStructureEventArgs structureArgs);
-                    if (_guidComp && structureArgs.instanceId == _guidComp.gameObject.GetInstanceID())
+                    if (_guidComp && structureArgs.entityId == _guidComp.gameObject.GetEntityId())
                     {
                         needsOrphanCheck = true;
                     }

@@ -437,7 +437,7 @@ public class InspectorHeader : VisualElement
         SerializedProperty scriptProp = _backingObject.FindProperty("m_Script");
         if (scriptProp.objectReferenceValue == null)
         {
-            if (scriptProp.objectReferenceInstanceIDValue != 0)
+            if (scriptProp.objectReferenceEntityIdValue.IsValid())
             {
                 AssignControlsForInvalidScript();
             }

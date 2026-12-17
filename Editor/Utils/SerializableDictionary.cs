@@ -17,6 +17,7 @@ namespace Sherbert.Framework.Generic
     /// <summary>
     /// Serialized Dictionary Base class. 
     /// </summary>
+    [Serializable]
     public abstract class SerializableDictionary_Base
     {
         protected class Dictionary<TKey, TValue> : System.Collections.Generic.Dictionary<TKey, TValue>
