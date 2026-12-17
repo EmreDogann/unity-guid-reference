@@ -4,19 +4,14 @@ using Sisus.ComponentNames;
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using System.Reflection;
-using Unity.Profiling;
 using UnityEditor;
-using UnityEditor.UIElements;
 using UnityEngine;
 using UnityEngine.UIElements;
-using Object = UnityEngine.Object;
 
 [CustomEditor(typeof(GuidComponent))]
 public class GuidComponentDrawer : Editor
 {
     private GuidComponent _guidComp;
-    private InspectorHeader _inspectorHeader;
     private VisualElement _componentGUIDsContainer;
     private DragAndDrop.HierarchyDropHandlerV2 _hierarchyDropHandler;
 
@@ -63,8 +58,6 @@ public class GuidComponentDrawer : Editor
         _transformGuidProp = serializedObject.FindProperty(nameof(GuidComponent.transformGuid));
         _componentGuidsProp = serializedObject.FindProperty(nameof(GuidComponent.componentGuids));
         _guidComp = (GuidComponent)serializedObject.targetObject;
-
-        CreateHeaderGUI(root);
 
         if (!_guidComp)
         {
@@ -537,175 +530,5 @@ public class GuidComponentDrawer : Editor
         }
 
         elementProp.FindPropertyRelative("typeName").stringValue = newOwner.GetType().Name;
-    }
-
-    // ---- Header GUI ----
-    private static ProfilerMarker _createInspectorGUIProfileMarker =
-        new ProfilerMarker($"{nameof(GuidComponentDrawer)}.{nameof(CreateInspectorGUI)}");
-
-    private static readonly Type InspectorWindowType =
-        typeof(EditorWindow).Assembly.GetType("UnityEditor.InspectorWindow");
-    // We can also check for this if we want to render this UITK Header in the "Properties" inspector editor.
-    // private static readonly Type PropertyEditorType =
-    //     typeof(EditorWindow).Assembly.GetType("UnityEditor.PropertyEditor");
-    private static readonly Type EditorElementType =
-        typeof(EditorWindow).Assembly.GetType("UnityEditor.UIElements.EditorElement");
-
-    private static readonly FieldInfo PropertyViewerField =
-        typeof(Editor).GetField("m_PropertyViewer", BindingFlags.NonPublic | BindingFlags.Instance);
-    private static readonly FieldInfo EditorElementField =
-        InspectorWindowType.GetField("m_EditorsElement", BindingFlags.NonPublic | BindingFlags.Instance);
-    private static readonly FieldInfo HeaderField =
-        EditorElementType.GetField("m_Header", BindingFlags.NonPublic | BindingFlags.Instance);
-    private static readonly FieldInfo InspectorElementField =
-        EditorElementType.GetField("m_InspectorElement", BindingFlags.NonPublic | BindingFlags.Instance);
-    private static readonly FieldInfo FooterElementField =
-        EditorElementType.GetField("m_Footer", BindingFlags.NonPublic | BindingFlags.Instance);
-    private static readonly FieldInfo EditorTargetObjectField =
-        EditorElementType.GetField("m_EditorTarget", BindingFlags.NonPublic | BindingFlags.Instance);
-
-    private static readonly Action<VisualElement, Rect> DragRect =
-        ReflectionUtility.BuildFieldSetter<VisualElement, Rect>(EditorElementType,
-            "m_DragRect", BindingFlags.NonPublic | BindingFlags.Instance);
-    private static readonly Action<VisualElement, Rect> ContentRect =
-        ReflectionUtility.BuildFieldSetter<VisualElement, Rect>(EditorElementType,
-            "m_ContentRect", BindingFlags.NonPublic | BindingFlags.Instance);
-
-    private VisualElement m_EditorsElement;
-    private VisualElement EditorsElement => m_EditorsElement ??= GetEditorVisualElement();
-
-    private VisualElement GetEditorVisualElement()
-    {
-        object propertyViewer = PropertyViewerField.GetValue(this);
-        if (propertyViewer == null || propertyViewer.GetType() != InspectorWindowType)
-        {
-            return null;
-        }
-
-        VisualElement editorsElement = EditorElementField.GetValue(propertyViewer) as VisualElement;
-        return editorsElement;
-    }
-
-    private void CreateHeaderGUI(VisualElement root)
-    {
-        using (_createInspectorGUIProfileMarker.Auto())
-        {
-            VisualElement inspectorRoot = EditorsElement;
-            if (inspectorRoot == null)
-            {
-                return;
-            }
-
-            var foundAll = inspectorRoot.Children();
-            foreach (VisualElement element in foundAll)
-            {
-                if (element.GetType() != EditorElementType)
-                {
-                    continue;
-                }
-
-                Object targetObject = EditorTargetObjectField.GetValue(element) as Object;
-                if (targetObject is not GuidComponent)
-                {
-                    continue;
-                }
-
-                // Inject UI Toolkit header.
-                root.RegisterCallback<AttachToPanelEvent>(_ =>
-                {
-                    element.RegisterCallback<DragUpdatedEvent>(evt =>
-                    {
-                        DragRect((VisualElement)evt.currentTarget, ((VisualElement)evt.currentTarget).layout);
-                        ContentRect((VisualElement)evt.currentTarget, ((VisualElement)evt.currentTarget).layout);
-                    });
-
-                    void CustomContextMenuItems(GenericMenu menu)
-                    {
-                        if (PrefabUtility.IsPartOfPrefabInstance(_guidComp.gameObject) &&
-                            PrefabUtility.IsAddedComponentOverride(_guidComp))
-                        {
-                            string assetPath = PrefabUtility.GetPrefabAssetPathOfNearestInstanceRoot(_guidComp);
-                            string assetName = System.IO.Path.GetFileNameWithoutExtension(assetPath);
-
-                            menu.AddItem(new GUIContent($"Added Component/Apply to Prefab '{assetName}'"),
-                                false, () =>
-                                {
-                                    PrefabUtility.ApplyAddedComponent(_guidComp, assetPath,
-                                        InteractionMode.UserAction);
-                                });
-
-                            menu.AddItem(new GUIContent("Added Component/Revert"), false, () =>
-                            {
-                                PrefabUtility.RevertAddedComponent(_guidComp, InteractionMode.UserAction);
-                            });
-
-                            menu.AddSeparator("");
-                        }
-
-                        menu.AddItem(new GUIContent("Duplicate"), false,
-                            () => { Instantiate(_guidComp); });
-
-                        menu.AddSeparator("");
-
-                        menu.AddItem(new GUIContent("Remove Guid Component"), false,
-                            () =>
-                            {
-                                if (!EditorUtility.DisplayDialog(
-                                        "Remove Guid Component",
-                                        "Removing GuidComponent will permanently lose all GUIDs assigned to this GameObject. This cannot be undone after saving.\n\nAre you sure you want to continue?",
-                                        "Remove", "Cancel"))
-                                {
-                                    return;
-                                }
-
-                                Undo.DestroyObjectImmediate(_guidComp);
-                            });
-                    }
-
-                    InspectorElement inspector = InspectorElementField.GetValue(element) as InspectorElement;
-                    IMGUIContainer footer = FooterElementField.GetValue(element) as IMGUIContainer;
-                    _inspectorHeader =
-                        new InspectorHeader(serializedObject, inspector, footer,
-                            new InspectorHeader.DrawSettings
-                            {
-                                DrawEnableToggle = false,
-                                DrawHelpIcon = false,
-                                DrawPresetIcon = false,
-                                HeaderTitleOverride = "Guid",
-                                CustomContextMenuItems = CustomContextMenuItems
-                            });
-
-                    // Do this when visual tree is mostly ready.
-                    _inspectorHeader.RegisterCallback<GeometryChangedEvent>(evt =>
-                    {
-                        // Disabling the default IMGUI header. Won't delete it at the risk of some internal Unity logic expecting it to be present and therefore breaking internal contracts.
-                        IMGUIContainer IMGUIHeader = HeaderField.GetValue(element) as IMGUIContainer;
-
-                        _inspectorHeader.name = IMGUIHeader.name;
-                        IMGUIHeader.name = "";
-
-                        IMGUIHeader.visible = false;
-                        IMGUIHeader.style.display = DisplayStyle.None;
-                        IMGUIHeader.onGUIHandler = () => {};
-                    });
-
-                    element.Insert(0, _inspectorHeader);
-                });
-
-                root.RegisterCallback<DetachFromPanelEvent>(evt =>
-                {
-                    // Restore IMGUI settings, otherwise weird stuff happens. Like when reordering components,
-                    // it seems that those components adopt the settings in this UITK header's *now* old spot, therefore having their headers disappear.
-                    IMGUIContainer IMGUIHeader =
-                        HeaderField.GetValue(_inspectorHeader.parent) as IMGUIContainer;
-                    IMGUIHeader.visible = true;
-                    IMGUIHeader.style.display = DisplayStyle.Flex;
-
-                    _inspectorHeader.RemoveFromHierarchy();
-                });
-
-                break;
-            }
-        }
     }
 }
