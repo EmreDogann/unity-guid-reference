@@ -22,12 +22,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidLookup.Reset();
         }
 
-        private static GUID Parse(string text)
-        {
-            Assert.IsTrue(GUID.TryParse(text, out GUID guid));
-            return guid;
-        }
-
         [Test]
         public void Registry_GetOrCreate()
         {
@@ -42,7 +36,55 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(PrefabUtility.IsPartOfAnyPrefab(registry.gameObject));
             Assert.IsTrue(scene.isDirty);
             Assert.AreSame(registry, GuidRegistryUtility.GetOrCreateRegistry(scene));
-            Assert.AreSame(registry, GuidRegistryUtility.GetRegistry(scene));
+            Assert.AreSame(registry, GuidRegistryUtility.TryGetRegistry(scene));
+        }
+
+        [Test]
+        public void Registry_Lookup_FollowsUndoAndRedoOfItsCreation()
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene);
+            Assert.IsNull(GuidRegistryUtility.TryGetRegistry(scene), "A new scene has no registry.");
+
+            CreateGuid(go);
+            GuidRegistry created = GuidRegistryUtility.TryGetRegistry(scene);
+            Assert.IsNotNull(created);
+
+            Undo.PerformUndo();
+            Assert.IsNull(GuidRegistryUtility.TryGetRegistry(scene), "Undo removed the registry.");
+
+            Undo.PerformRedo();
+            GuidRegistry restored = GuidRegistryUtility.TryGetRegistry(scene);
+            Assert.IsNotNull(restored, "Redo brought the registry back.");
+            Assert.AreEqual(scene, restored.gameObject.scene);
+        }
+
+        [Test]
+        public void Registry_Lookup_KeepsScenesApart()
+        {
+            Scene withRegistry = CreateScene("WithRegistry");
+            CreateGuid(CreateGameObject(withRegistry));
+            Scene without = CreateScene("Without", true);
+            CreateGameObject(without);
+
+            Assert.IsNull(GuidRegistryUtility.TryGetRegistry(without));
+            Assert.AreEqual(withRegistry, GuidRegistryUtility.TryGetRegistry(withRegistry).gameObject.scene);
+            Assert.IsNull(GuidRegistryUtility.TryGetRegistry(without), "The other scene's registry isn't returned.");
+        }
+
+        [Test]
+        public void Registry_Lookup_SeesTheRegistryAfterTheSceneReopens()
+        {
+            Scene scene = CreateScene();
+            CreateGuid(CreateGameObject(scene));
+            GuidRegistry before = GuidRegistryUtility.TryGetRegistry(scene);
+
+            scene = SaveAndReopen(scene);
+
+            GuidRegistry after = GuidRegistryUtility.TryGetRegistry(scene);
+            Assert.IsNotNull(after);
+            Assert.AreNotSame(before, after, "The reopened scene has a new registry object.");
+            Assert.AreEqual(scene, after.gameObject.scene);
         }
 
         [Test]
@@ -102,7 +144,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             scene = SaveAndReopen(scene);
 
-            registry = GuidRegistryUtility.GetRegistry(scene);
+            registry = GuidRegistryUtility.TryGetRegistry(scene);
             Assert.IsNotNull(registry);
             Assert.AreEqual(HideFlags.HideInHierarchy, registry.gameObject.hideFlags);
             Assert.AreEqual(3, registry.Entries.Count);

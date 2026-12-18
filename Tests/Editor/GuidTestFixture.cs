@@ -1,9 +1,12 @@
 using System.IO;
+using System.Linq;
+using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
@@ -42,6 +45,29 @@ namespace EmreeDev.UnityGuidReference.Tests
             {
                 AssetDatabase.DeleteAsset(TempFolder);
             }
+        }
+
+        /// <summary>A GUID no hash produces, as a version control merge can leave one.</summary>
+        protected const string MergedGuidText = "00000000000000000000000000000abc";
+
+        /// <summary>Creates a GUID for <paramref name="target" />, which must be allowed one.</summary>
+        protected static GUID CreateGuid(Object target)
+        {
+            Assert.IsTrue(GuidUtility.TryCreateGuid(target, out GUID guid, out string reason), reason);
+            return guid;
+        }
+
+        internal static GUID Parse(string text)
+        {
+            Assert.IsTrue(GUID.TryParse(text, out GUID guid), text);
+            return guid;
+        }
+
+        protected static GameObject FindRoot(Scene scene, string name)
+        {
+            GameObject go = scene.GetRootGameObjects().FirstOrDefault(root => root.name == name);
+            Assert.IsNotNull(go, $"{scene.path} has no root object {name}.");
+            return go;
         }
 
         protected static string ScenePath(string name)

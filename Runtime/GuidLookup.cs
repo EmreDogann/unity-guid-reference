@@ -109,7 +109,7 @@ namespace EmreeDev.UnityGuidReference
                 }
 
                 Object target = registration.Target;
-                if (target && TryGetScene(target, out Scene targetScene) && targetScene != registryScene)
+                if (SceneObjects.TryGetScene(target, out Scene targetScene) && targetScene != registryScene)
                 {
                     continue;
                 }
@@ -153,22 +153,6 @@ namespace EmreeDev.UnityGuidReference
             }
 
             return System.Array.Empty<GUID>();
-        }
-
-        private static bool TryGetScene(Object target, out Scene scene)
-        {
-            switch (target)
-            {
-                case GameObject go:
-                    scene = go.scene;
-                    return true;
-                case Component component:
-                    scene = component.gameObject.scene;
-                    return true;
-                default:
-                    scene = default;
-                    return false;
-            }
         }
 
         private readonly struct Registration
