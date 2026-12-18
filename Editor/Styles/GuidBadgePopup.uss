@@ -1,0 +1,143 @@
+/* Fixed width, height from the content: the popup fits its window to this element. */
+.guid-popup {
+    width: 380px;
+    flex-shrink: 0;
+    background-color: var(--unity-colors-window-background);
+}
+
+/* Theme colours from the Unity Foundations palette: Antique Red for remove, green for add. */
+.guid-popup--light {
+    --guid-popup-remove-color: #B25553;
+    --guid-popup-remove-background: rgba(178, 85, 83, 0.2);
+    --guid-popup-add-color: #00876A;
+}
+
+.guid-popup--dark {
+    --guid-popup-remove-color: #FD8678;
+    --guid-popup-remove-background: rgba(253, 134, 120, 0.2);
+    --guid-popup-add-color: #69E39F;
+}
+
+.guid-popup__header {
+    flex-direction: row;
+    align-items: center;
+    height: 32px;
+    padding: 0 10px;
+    border-bottom-width: 1px;
+    border-bottom-color: var(--unity-colors-default-border);
+    background-color: var(--unity-colors-inspector_titlebar-background);
+}
+
+.guid-popup__header-icon {
+    width: 16px;
+    height: 16px;
+    margin-right: 6px;
+    flex-shrink: 0;
+}
+
+.guid-popup__title {
+    -unity-font-style: bold;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.guid-popup__subtitle {
+    margin-left: 6px;
+    color: var(--unity-colors-default-text-hover);
+    opacity: 0.6;
+    flex-shrink: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+/* Pushed to the right edge of the header. */
+.guid-popup__icon-button.guid-popup__settings {
+    margin-left: auto;
+    flex-shrink: 0;
+}
+
+.guid-popup__list {
+    padding: 5px;
+}
+
+.guid-popup__row {
+    flex-direction: row;
+    align-items: center;
+    height: 24px;
+    padding: 0 4px;
+}
+
+.guid-popup__row:hover {
+    background-color: var(--unity-colors-highlight-background-hover);
+}
+
+.guid-popup__guid {
+    flex-grow: 1;
+    flex-shrink: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    -unity-font-definition: url("Fonts/RobotoMono-Regular SDF.asset");
+    font-size: 12px;
+    -unity-text-align: middle-left;
+}
+
+.guid-popup__tag {
+    flex-shrink: 0;
+    -unity-font-style: italic;
+    margin: 0 4px 0 6px;
+    -unity-text-align: middle-center;
+    color: var(--unity-colors-default-text);
+    opacity: 0.5;
+}
+
+.guid-popup__icon-button {
+    width: 22px;
+    height: 20px;
+    margin: 0 0 0 2px;
+    padding: 2px;
+    border-width: 0;
+    background-color: rgba(0, 0, 0, 0);
+    align-items: center;
+    justify-content: center;
+}
+
+.guid-popup__icon-button:hover {
+    background-color: var(--unity-colors-button-background-hover);
+}
+
+.guid-popup__icon {
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+
+.guid-popup__remove:hover > .guid-popup__icon,
+.guid-popup__remove--confirm > .guid-popup__icon {
+    --unity-image-tint-color: var(--guid-popup-remove-color);
+}
+
+/* With :hover too, so the button's own hover background doesn't replace it. */
+.guid-popup__remove--confirm,
+.guid-popup__remove--confirm:hover {
+    background-color: var(--guid-popup-remove-background);
+}
+
+.guid-popup__add:enabled > .guid-popup__icon {
+    --unity-image-tint-color: var(--guid-popup-add-color);
+}
+
+.guid-popup__row--add:hover {
+    background-color: rgba(0, 0, 0, 0);
+}
+
+.guid-popup__placeholder {
+    flex-grow: 1;
+    -unity-font-style: italic;
+    -unity-text-align: middle-left;
+    color: var(--unity-colors-default-text);
+    opacity: 0.5;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
