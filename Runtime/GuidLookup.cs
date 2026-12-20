@@ -170,11 +170,24 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         internal static void Refresh(GuidRegistry registry)
         {
-            if (RegistryList.Contains(registry))
+            Refresh(new[] { registry });
+        }
+
+        /// <summary>
+        ///     Rebuilds several added registries' indexes, then notifies once, so a GUID moving between them never stops
+        ///     resolving.
+        /// </summary>
+        internal static void Refresh(IReadOnlyList<GuidRegistry> registries)
+        {
+            foreach (GuidRegistry registry in registries)
             {
-                BuildIndex(registry, out _, out _);
-                NotifyChanged();
+                if (RegistryList.Contains(registry))
+                {
+                    BuildIndex(registry, out _, out _);
+                }
             }
+
+            NotifyChanged();
         }
 
         /// <summary>
@@ -366,10 +379,13 @@ namespace EmreeDev.UnityGuidReference
                     "the old GUIDs still resolve to the first objects.",
                     registry);
             }
-            else if (!Application.isPlaying)
+#if UNITY_EDITOR
+            // Undo and redo only bring back an earlier state, whose duplicates were warned about when they appeared.
+            else if (!Application.isPlaying && !UnityEditor.Undo.isProcessing)
             {
                 WarnSkipped(registry, sceneName);
             }
+#endif
 
             if (invalid > 0)
             {

@@ -33,6 +33,9 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             // A registry is never inactive, so the scene file can't hold one that doesn't register.
             EditorSceneManager.sceneSaving += (scene, _) => Activate(FindRegistry(scene));
+
+            // A target moved to another scene takes its GUIDs along, in the move's Undo step.
+            ObjectChangeEvents.changesPublished += OnChangesPublished;
         }
 
         /// <summary>
@@ -45,9 +48,21 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static void MarkChanged(GuidRegistry registry)
         {
+            MarkChanged(new[] { registry });
+        }
+
+        /// <summary>
+        ///     Records a change to several registries, and refreshes them in the lookup together.
+        /// </summary>
+        private static void MarkChanged(IReadOnlyList<GuidRegistry> registries)
+        {
             Version++;
-            registry.Deserialized = false;
-            GuidLookup.Refresh(registry);
+            foreach (GuidRegistry registry in registries)
+            {
+                registry.Deserialized = false;
+            }
+
+            GuidLookup.Refresh(registries);
         }
 
         /// <summary>
@@ -66,10 +81,97 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             if (changed != null)
             {
-                foreach (GuidRegistry registry in changed)
+                MarkChanged(changed);
+            }
+        }
+
+        private static void OnChangesPublished(ref ObjectChangeEventStream stream)
+        {
+            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            {
+                return;
+            }
+
+            for (int i = 0; i < stream.length; i++)
+            {
+                if (stream.GetEventType(i) != ObjectChangeKind.ChangeGameObjectParent)
                 {
-                    MarkChanged(registry);
+                    continue;
                 }
+
+                stream.GetChangeGameObjectParentEvent(i, out ChangeGameObjectParentEventArgs args);
+                if (args.previousScene != args.newScene)
+                {
+                    MoveStrayEntries();
+                    return;
+                }
+            }
+        }
+
+        /// <summary>
+        ///     Moves each entry whose target is now in another scene to that scene's registry. An entry stays, with a
+        ///     warning, if that registry already uses its GUID for another object.
+        /// </summary>
+        internal static void MoveStrayEntries()
+        {
+            var changed = new List<GuidRegistry>();
+
+            // A copy, because GetOrCreateRegistry adds to the lookup's registries.
+            foreach (GuidRegistry source in new List<GuidRegistry>(GuidLookup.Registries))
+            {
+                Scene scene = source.gameObject.scene;
+                for (int i = source.entries.Count - 1; i >= 0; i--)
+                {
+                    GuidRegistry.Entry entry = source.entries[i];
+                    if (!SceneObjects.TryGetScene(entry.target, out Scene targetScene) || targetScene == scene ||
+                        EditorSceneManager.IsPreviewScene(targetScene))
+                    {
+                        continue;
+                    }
+
+                    GuidRegistry destination = GetOrCreateRegistry(targetScene);
+                    int index = FindIndexOf(destination.entries, entry.guid);
+                    Object held = index >= 0 ? destination.entries[index].target : null;
+                    if (held && held != entry.target)
+                    {
+                        Debug.LogWarning(
+                            $"[GuidRegistry] '{entry.label}' moved to scene '{targetScene.name}', which already uses " +
+                            $"its GUID {entry.guid} for another object. The GUID stays in scene '{scene.name}' and " +
+                            "is lost when that scene is saved.", entry.target);
+                        continue;
+                    }
+
+                    RecordUndo(source);
+                    RecordUndo(destination);
+                    source.entries.RemoveAt(i);
+
+                    // The hierarchy path may have changed. An orphan for the GUID is taken over.
+                    entry.label = GetLabel(entry.target);
+                    if (index >= 0)
+                    {
+                        destination.entries[index] = entry;
+                    }
+                    else
+                    {
+                        destination.entries.Insert(FindInsertIndex(destination.entries, entry.guid), entry);
+                    }
+
+                    if (!changed.Contains(destination))
+                    {
+                        changed.Add(destination);
+                    }
+
+                    if (!changed.Contains(source))
+                    {
+                        changed.Add(source);
+                    }
+                }
+            }
+
+            if (changed.Count > 0)
+            {
+                Undo.FlushUndoRecordObjects();
+                MarkChanged(changed);
             }
         }
 
