@@ -35,23 +35,11 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void NewRegistry_StoresItsSceneGuid()
+        public void CopiedFile_OnOpen_LosesEveryGuid_AndLeavesTheOriginalAlone()
         {
-            Scene scene = CreateScene("A");
-            CreateGuid(CreateGameObject(scene));
-
-            Assert.AreEqual(SceneGuidOf(scene), GuidRegistryUtility.TryGetRegistry(scene).sceneGuid);
-        }
-
-        [Test]
-        public void CopiedFile_OnOpen_LosesEveryGuid_OrphansAndMergedOnesToo()
-        {
-            Scene original = CreateOriginal(out _, out _);
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.TryGetRegistry(original),
-                Parse(MergedGuidText), FindRoot(original, "Cube"));
-            GameObject gone = CreateGameObject(original, "Gone");
-            CreateGuid(gone);
-            Object.DestroyImmediate(gone);
+            Scene original = CreateOriginal(out GUID cubeGuid, out _);
+            GUID merged = AddMergedGuid(original, FindRoot(original, "Cube"));
+            AddOrphan(GuidRegistryUtility.TryGetRegistry(original), Parse("60000000000000000000000000000001"));
             Assert.IsTrue(EditorSceneManager.SaveScene(original));
 
             Scene copy = OpenAdditive(CopySceneFile(original.path, "B"));
@@ -60,32 +48,25 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(cube));
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(cube.GetComponent<BoxCollider>()));
             GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(copy);
-            CollectionAssert.IsEmpty(registry.Entries);
+            CollectionAssert.IsEmpty(registry.Entries, "The copy kept orphans or merged GUIDs.");
             Assert.AreEqual(SceneGuidOf(copy), registry.sceneGuid);
-        }
 
-        [Test]
-        public void CopiedFile_OnOpen_SavesTheRepair()
-        {
-            Scene original = CreateOriginal(out GUID cubeGuid, out _);
-            string copyPath = CopySceneFile(original.path, "B");
-            Scene copy = OpenAdditive(copyPath);
-            Assert.IsTrue(copy.isDirty, "The repair waits for the next Editor update.");
+            CollectionAssert.AreEquivalent(new[] { cubeGuid, merged }, GuidUtility.GetGuids(FindRoot(original, "Cube")));
+            Assert.IsFalse(original.isDirty, "The original was changed.");
 
-            GuidSceneRepair.SavePendingRepairs();
-
-            Assert.IsFalse(copy.isDirty);
-            StringAssert.DoesNotContain(cubeGuid.ToString(), File.ReadAllText(copyPath));
-            Assert.IsFalse(original.isDirty, "Only the copy is saved.");
+            GUID created = CreateGuid(cube);
+            Assert.AreEqual(GuidUtility.ComputeHash(cube, 0), created, "A GUID created in the copy hashes from the copy.");
+            Assert.AreNotEqual(cubeGuid, created);
         }
 
         /// <summary>Without calling the save directly: the Editor's own update saves the copy, focused or not.</summary>
         [UnityTest]
-        public IEnumerator CopiedFile_OnOpen_IsSavedOnTheNextUpdate()
+        public IEnumerator CopiedFile_OnOpen_IsSavedOnTheNextUpdate_AndStaysAsSaved()
         {
             Scene original = CreateOriginal(out GUID cubeGuid, out _);
             string copyPath = CopySceneFile(original.path, "B");
             Scene copy = OpenAdditive(copyPath);
+            Assert.IsTrue(copy.isDirty, "The repair should wait for the next Editor update.");
 
             for (int frame = 0; frame < 10 && copy.isDirty; frame++)
             {
@@ -94,41 +75,11 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.IsFalse(copy.isDirty, "The copy wasn't saved within 10 Editor updates.");
             StringAssert.DoesNotContain(cubeGuid.ToString(), File.ReadAllText(copyPath));
-        }
-
-        [Test]
-        public void CopiedFile_LeavesTheOriginalAlone()
-        {
-            Scene original = CreateOriginal(out GUID cubeGuid, out _);
-            OpenAdditive(CopySceneFile(original.path, "B"));
-
-            CollectionAssert.AreEqual(new[] { cubeGuid }, GuidUtility.GetGuids(FindRoot(original, "Cube")));
-            Assert.IsFalse(original.isDirty);
-        }
-
-        [Test]
-        public void CopiedFile_SavedOnce_StaysAsSaved()
-        {
-            Scene original = CreateOriginal(out _, out _);
-            Scene copy = OpenAdditive(CopySceneFile(original.path, "B"));
+            Assert.IsFalse(original.isDirty, "The original was saved too.");
 
             copy = SaveAndReopen(copy);
-
             CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(copy).Entries);
-            Assert.IsFalse(copy.isDirty);
-        }
-
-        [Test]
-        public void CopiedFile_CreatingAGuid_HashesFromTheCopy()
-        {
-            Scene original = CreateOriginal(out GUID cubeGuid, out _);
-            Scene copy = OpenAdditive(CopySceneFile(original.path, "B"));
-            GameObject cube = FindRoot(copy, "Cube");
-
-            GUID created = CreateGuid(cube);
-
-            Assert.AreEqual(GuidUtility.ComputeHash(cube, 0), created);
-            Assert.AreNotEqual(cubeGuid, created);
+            Assert.IsFalse(copy.isDirty, "The saved copy was repaired again.");
         }
 
         [Test]

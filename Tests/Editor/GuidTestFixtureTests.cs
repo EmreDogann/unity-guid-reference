@@ -11,88 +11,59 @@ namespace EmreeDev.UnityGuidReference.Tests
     public class GuidTestFixtureTests : GuidTestFixture
     {
         [Test]
-        public void Scene_SavesReopensAndCloses()
-        {
-            Scene scene = CreateScene();
-            CreateGameObject(scene, "Marker");
-
-            Scene reopened = SaveAndReopen(scene);
-
-            Assert.AreEqual(ScenePath("TestScene"), reopened.path);
-            Assert.IsFalse(reopened.isDirty);
-            Assert.AreEqual("Marker", reopened.GetRootGameObjects()[0].name);
-
-            Scene other = CreateScene("Other", true);
-            CloseScene(reopened);
-            Assert.IsFalse(SceneManager.GetSceneByPath(ScenePath("TestScene")).isLoaded);
-            Assert.IsTrue(other.isLoaded);
-        }
-
-        [Test]
-        public void SaveAndReopen_KeepsAllOpenScenes()
+        public void SceneHelpers_SaveReopenCloseAndOpen()
         {
             Scene first = CreateScene("First");
+            CreateGameObject(first, "Marker");
             Scene second = CreateScene("Second", true);
             CreateGameObject(second, "InSecond");
 
-            SaveAndReopen(first);
+            Scene reopened = SaveAndReopen(first);
 
-            Assert.AreEqual(2, SceneManager.sceneCount);
+            Assert.AreEqual(ScenePath("First"), reopened.path);
+            Assert.IsFalse(reopened.isDirty);
+            Assert.AreEqual("Marker", reopened.GetRootGameObjects()[0].name);
+            Assert.AreEqual(2, SceneManager.sceneCount, "SaveAndReopen didn't keep every open scene.");
             Scene reopenedSecond = SceneManager.GetSceneByPath(ScenePath("Second"));
             Assert.IsTrue(reopenedSecond.isLoaded);
             Assert.AreEqual("InSecond", reopenedSecond.GetRootGameObjects()[0].name);
+
+            CloseScene(reopenedSecond);
+            Assert.IsFalse(SceneManager.GetSceneByPath(ScenePath("Second")).isLoaded);
+            Assert.IsTrue(reopened.isLoaded);
+
+            Scene opened = OpenAdditive(ScenePath("Second"));
+            Assert.AreEqual(2, SceneManager.sceneCount);
+            Assert.AreEqual(ScenePath("Second"), opened.path);
         }
 
         [Test]
-        public void SaveSceneAs_KeepsOriginalFileAndAssetGuid()
+        public void AssetGuidHelpers_GiveNewAssetGuids()
         {
             Scene scene = CreateScene("Original");
             GUID originalGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
 
-            string copyPath = SaveSceneAs(scene, "SavedAs");
-
-            Assert.AreNotEqual(originalGuid, AssetDatabase.GUIDFromAssetPath(copyPath));
-            Assert.AreEqual(originalGuid, AssetDatabase.GUIDFromAssetPath(ScenePath("Original")));
-        }
-
-        [Test]
-        public void CopySceneFile_GivesNewAssetGuid()
-        {
-            Scene scene = CreateScene("Original");
             string copyPath = CopySceneFile(scene.path, "Copy");
+            Assert.AreNotEqual(originalGuid, AssetDatabase.GUIDFromAssetPath(copyPath), "The copy kept the asset GUID.");
 
-            Assert.AreNotEqual(AssetDatabase.GUIDFromAssetPath(scene.path), AssetDatabase.GUIDFromAssetPath(copyPath));
+            string savedAsPath = SaveSceneAs(scene, "SavedAs");
+            Assert.AreNotEqual(originalGuid, AssetDatabase.GUIDFromAssetPath(savedAsPath), "Save As kept the asset GUID.");
+            Assert.AreEqual(originalGuid, AssetDatabase.GUIDFromAssetPath(ScenePath("Original")), "Save As changed the original.");
+
+            // RegenerateMeta checks the new asset GUID itself.
+            RegenerateMeta(copyPath);
+            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<SceneAsset>(copyPath));
         }
 
         [Test]
-        public void RegenerateMeta_GivesNewAssetGuid()
-        {
-            CreateScene("Open");
-            Scene closed = CreateScene("Closed", true);
-            string path = closed.path;
-            CloseScene(closed);
-
-            RegenerateMeta(path);
-
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<SceneAsset>(path));
-        }
-
-        [Test]
-        public void CreatePrefabByDragging_ConnectsTheSceneObject()
+        public void PrefabHelpers_CreateInstantiateApplyRevertAndUnpack()
         {
             Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene, "Crate");
+            GameObject dragged = CreateGameObject(scene, "Dragged");
+            GameObject draggedAsset = CreatePrefabByDragging(dragged, "Dragged");
+            Assert.IsTrue(PrefabUtility.IsPartOfPrefabInstance(dragged));
+            Assert.AreEqual(draggedAsset, PrefabUtility.GetCorrespondingObjectFromSource(dragged));
 
-            GameObject asset = CreatePrefabByDragging(go, "Crate");
-
-            Assert.IsTrue(PrefabUtility.IsPartOfPrefabInstance(go));
-            Assert.AreEqual(asset, PrefabUtility.GetCorrespondingObjectFromSource(go));
-        }
-
-        [Test]
-        public void PrefabHelpers_InstantiateApplyRevertAndUnpack()
-        {
-            Scene scene = CreateScene();
             var root = new GameObject("Crate");
             new GameObject("Child").transform.SetParent(root.transform);
             GameObject asset = CreatePrefabAsset(root, "Crate");
@@ -127,20 +98,6 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Undo.PerformUndo();
             Assert.AreEqual(first, go.scene);
-        }
-
-        [Test]
-        public void OpenAdditive_OpensNextToTheOpenScene()
-        {
-            CreateScene("First");
-            Scene second = CreateScene("Second", true);
-            string secondPath = second.path;
-            CloseScene(second);
-
-            Scene opened = OpenAdditive(secondPath);
-
-            Assert.AreEqual(2, SceneManager.sceneCount);
-            Assert.AreEqual(secondPath, opened.path);
         }
     }
 }

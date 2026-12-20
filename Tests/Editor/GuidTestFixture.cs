@@ -59,8 +59,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         internal static GUID Parse(string text)
         {
-            Assert.IsTrue(GUID.TryParse(text, out GUID guid), text);
-            return guid;
+            return RuntimeTestData.Parse(text);
         }
 
         /// <summary>

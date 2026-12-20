@@ -11,70 +11,88 @@ namespace EmreeDev.UnityGuidReference.Editor
     /// <summary>
     ///     Finds, creates and edits scene registries. Every edit keeps the entries sorted by GUID.
     /// </summary>
+    [InitializeOnLoad]
     internal static class GuidRegistryUtility
     {
-        private const string RegistryObjectName = "GuidRegistry";
-
-        // Reused by TryGetRegistry when it has to search a scene.
+        // Reused by FindRegistry.
         private static readonly List<GameObject> Roots = new List<GameObject>();
-
-        // Each loaded scene's registry, or null for a scene known to have none. The header badges
-        // look registries up on every GUI event, and a search walks every root object of the scene.
-        private static readonly Dictionary<Scene, GuidRegistry> RegistryCache = new Dictionary<Scene, GuidRegistry>();
 
         static GuidRegistryUtility()
         {
-            // A cached registry is checked on every use, but a cached "none" is only right until a registry can
-            // appear without GetOrCreateRegistry: undo or redo of its creation, a scene (re)loading, or any other
-            // change to the hierarchy.
-            EditorApplication.hierarchyChanged += RegistryCache.Clear;
-            Undo.undoRedoEvent += (in UndoRedoInfo _) => RegistryCache.Clear();
-            EditorSceneManager.sceneOpened += (_, _) => RegistryCache.Clear();
-            EditorSceneManager.sceneClosed += _ => RegistryCache.Clear();
-            EditorSceneManager.newSceneCreated += (_, _, _) => RegistryCache.Clear();
-            SceneManager.sceneLoaded += (_, _) => RegistryCache.Clear();
-            SceneManager.sceneUnloaded += _ => RegistryCache.Clear();
+            // Undo and redo write a registry's entries back in place. The registry flags itself when that happens.
+            Undo.undoRedoEvent += (in UndoRedoInfo _) => RefreshDeserialized();
+
+            // Clear any playmode state before going back into edit mode.
+            EditorApplication.playModeStateChanged += state =>
+            {
+                if (state == PlayModeStateChange.ExitingPlayMode)
+                {
+                    GuidLookup.Reset();
+                }
+            };
+
+            // A registry is never inactive, so the scene file can't hold one that doesn't register.
+            EditorSceneManager.sceneSaving += (scene, _) => Activate(FindRegistry(scene));
         }
 
         /// <summary>
-        ///     Changes whenever a registry is created or edited, so what is read from registries can be cached.
+        ///     Changes whenever a registry is created, or modified.
         /// </summary>
         internal static int Version { get; private set; }
 
-        internal static void MarkChanged()
+        /// <summary>
+        ///     Records a change to <paramref name="registry" />, and refreshes its registrations in the lookup.
+        /// </summary>
+        internal static void MarkChanged(GuidRegistry registry)
         {
             Version++;
-        }
-
-        internal static GuidRegistry TryGetRegistry(Scene scene)
-        {
-            if (!scene.IsValid() || !scene.isLoaded)
-            {
-                return null;
-            }
-
-            if (RegistryCache.TryGetValue(scene, out GuidRegistry cached))
-            {
-                if (cached is null)
-                {
-                    return null;
-                }
-
-                if (cached && cached.gameObject.scene == scene)
-                {
-                    return cached;
-                }
-            }
-
-            GuidRegistry registry = FindRegistry(scene);
-            RegistryCache[scene] = registry;
-            return registry;
+            registry.Deserialized = false;
+            GuidLookup.Refresh(registry);
         }
 
         /// <summary>
-        ///     Searches the scene's root objects for its registry.
+        ///     Refreshes the registries that Unity wrote serialized data into.
         /// </summary>
-        private static GuidRegistry FindRegistry(Scene scene)
+        private static void RefreshDeserialized()
+        {
+            List<GuidRegistry> changed = null;
+            foreach (GuidRegistry registry in GuidLookup.Registries)
+            {
+                if (registry.Deserialized)
+                {
+                    (changed ??= new List<GuidRegistry>()).Add(registry);
+                }
+            }
+
+            if (changed != null)
+            {
+                foreach (GuidRegistry registry in changed)
+                {
+                    MarkChanged(registry);
+                }
+            }
+        }
+
+        /// <summary>
+        ///     The registry of a loaded scene, or null.
+        /// </summary>
+        internal static GuidRegistry TryGetRegistry(Scene scene)
+        {
+            foreach (GuidRegistry registry in GuidLookup.Registries)
+            {
+                if (registry.gameObject.scene == scene)
+                {
+                    return registry;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>
+        ///     Searches the scene's root objects for its registry, for scenes whose registry the lookup doesn't hold.
+        /// </summary>
+        internal static GuidRegistry FindRegistry(Scene scene)
         {
             // Hidden objects are roots like any other, so GetRootGameObjects includes the registry.
             scene.GetRootGameObjects(Roots);
@@ -104,12 +122,14 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return registry;
             }
 
-            GameObject go = new GameObject(RegistryObjectName) { hideFlags = HideFlags.HideInHierarchy };
+            var go = new GameObject(GuidRegistry.ObjectName)
+            {
+                hideFlags = HideFlags.HideInHierarchy | HideFlags.NotEditable
+            };
             SceneManager.MoveGameObjectToScene(go, scene);
             registry = go.AddComponent<GuidRegistry>();
             registry.sceneGuid = AssetDatabase.AssetPathToGUID(scene.path);
-            RegistryCache[scene] = registry;
-            MarkChanged();
+            MarkChanged(registry);
 
             Undo.RegisterCreatedObjectUndo(go, "Create GUID Registry");
             return registry;
@@ -124,7 +144,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             GuidRegistry.Entry entry = CreateEntry(guid, target);
-            Record(registry);
+            RecordUndo(registry);
             registry.entries.Insert(FindInsertIndex(registry.entries, entry.guid), entry);
             Changed(registry);
         }
@@ -137,7 +157,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
-            Record(registry);
+            RecordUndo(registry);
             registry.entries.RemoveAt(index);
             Changed(registry);
             return true;
@@ -156,7 +176,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
-            Record(registry);
+            RecordUndo(registry);
             registry.entries[index] = CreateEntry(guid, target);
             Changed(registry);
             return true;
@@ -173,7 +193,21 @@ namespace EmreeDev.UnityGuidReference.Editor
             };
         }
 
-        private static void Record(GuidRegistry registry)
+        /// <summary>
+        ///     Activates the registry's GameObject and enables the registry, so it registers.
+        /// </summary>
+        private static void Activate(GuidRegistry registry)
+        {
+            if (!registry)
+            {
+                return;
+            }
+
+            registry.gameObject.SetActive(true);
+            registry.enabled = true;
+        }
+
+        private static void RecordUndo(GuidRegistry registry)
         {
             Undo.RecordObject(registry, "Edit GUIDs");
         }
@@ -181,7 +215,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static void Changed(GuidRegistry registry)
         {
             Undo.FlushUndoRecordObjects();
-            MarkChanged();
+            MarkChanged(registry);
         }
 
         /// <summary>
@@ -193,16 +227,16 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Find the sorted index to insert `guidText` into.
+        ///     Find the sorted index to insert `guid` into.
         /// </summary>
-        private static int FindInsertIndex(List<GuidRegistry.Entry> entries, string guidText)
+        private static int FindInsertIndex(List<GuidRegistry.Entry> entries, string guid)
         {
             int low = 0;
             int high = entries.Count;
             while (low < high)
             {
                 int middle = (low + high) / 2;
-                if (string.CompareOrdinal(entries[middle].guid, guidText) < 0)
+                if (string.CompareOrdinal(entries[middle].guid, guid) < 0)
                 {
                     low = middle + 1;
                 }
@@ -217,7 +251,11 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private static string GetLabel(Object target)
         {
-            GameObject go = SceneObjects.GetGameObject(target);
+            if (!SceneObjects.GetGuidTarget(target, out _, out GameObject go))
+            {
+                throw new ArgumentException("Only GameObjects and components have labels.", nameof(target));
+            }
+
             string path = go.name;
             for (Transform parent = go.transform.parent; parent; parent = parent.parent)
             {

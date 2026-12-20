@@ -3,6 +3,7 @@ using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
+using UnityEditorInternal;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 
@@ -89,6 +90,36 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(collider.gameObject));
         }
 
+        /// <summary>A copy made with Duplicate or Paste Component As New has no registry entry, so it has no GUID.</summary>
+        [Test]
+        public void Duplicate_HasNoGuid_UntilOneIsCreated()
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene);
+            var collider = go.AddComponent<BoxCollider>();
+            GUID guid = CreateGuid(go);
+            GUID colliderGuid = CreateGuid(collider);
+
+            Selection.activeGameObject = go;
+            Unsupported.DuplicateGameObjectsUsingPasteboard();
+            GameObject copy = Selection.activeGameObject;
+            Assert.IsTrue(ComponentUtility.CopyComponent(collider) && ComponentUtility.PasteComponentAsNew(go));
+            BoxCollider[] colliders = go.GetComponents<BoxCollider>();
+
+            Assert.AreNotSame(go, copy, "Duplicate made no copy.");
+            Assert.AreEqual(scene, copy.scene);
+            CollectionAssert.IsEmpty(GuidUtility.GetGuids(copy));
+            CollectionAssert.IsEmpty(GuidUtility.GetGuids(copy.GetComponent<BoxCollider>()));
+            CollectionAssert.IsEmpty(GuidUtility.GetGuids(colliders[1]));
+            Assert.AreEqual(2, GuidRegistryUtility.TryGetRegistry(scene).Entries.Count);
+            Assert.AreSame(go, GuidManager.ResolveGuid(guid));
+            Assert.AreSame(collider, GuidManager.ResolveGuid(colliderGuid));
+
+            GUID copyGuid = CreateGuid(copy);
+            Assert.AreEqual(GuidUtility.ComputeHash(copy, 0), copyGuid, "The copy's own file ID gives its GUID.");
+            Assert.AreNotEqual(guid, copyGuid);
+        }
+
         [Test]
         public void Create_CollidingWithALiveEntry_UsesNextSalt()
         {
@@ -124,6 +155,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Undo.PerformUndo();
             Assert.IsFalse(GetEntry(scene, hash).target, "Undo leaves the entry an orphan again.");
+            Assert.IsFalse(GuidManager.IsRegistered(hash));
         }
 
         [Test]

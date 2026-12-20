@@ -10,27 +10,42 @@ namespace EmreeDev.UnityGuidReference
     internal static class SceneObjects
     {
         /// <summary>
-        ///     The GameObject of a GameObject or component. Null for anything else, or for a destroyed object.
+        ///     <paramref name="target" /> is the object its GUID belongs to.
+        ///     <paramref name="go" /> is the GameObject that holds the target.
         /// </summary>
-        internal static GameObject GetGameObject(Object target)
+        internal static bool GetGuidTarget(Object obj, out Object target, out GameObject go)
         {
-            switch (target)
+            switch (obj)
             {
-                case GameObject go when go:
-                    return go;
+                case Transform transform when transform:
+                    go = transform.gameObject;
+                    target = go;
+                    return true;
+                case GameObject gameObject when gameObject:
+                    go = gameObject;
+                    target = go;
+                    return true;
                 case Component component when component:
-                    return component.gameObject;
+                    go = component.gameObject;
+                    target = component;
+                    return true;
                 default:
-                    return null;
+                    go = null;
+                    target = null;
+                    return false;
             }
         }
 
-        /// <summary>The scene of a GameObject or component. False for anything else, or for a destroyed object.</summary>
         internal static bool TryGetScene(Object target, out Scene scene)
         {
-            GameObject go = GetGameObject(target);
-            scene = go ? go.scene : default;
-            return go;
+            if (!GetGuidTarget(target, out _, out GameObject go))
+            {
+                scene = default;
+                return false;
+            }
+
+            scene = go.scene;
+            return true;
         }
     }
 }

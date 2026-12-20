@@ -24,7 +24,8 @@ namespace EmreeDev.UnityGuidReference.Editor
     /// </summary>
     /// <remarks>
     ///     This repair only takes place when the scene is loaded, so we also handle all the different cases here
-    ///     where that can happen.
+    ///     where that can happen. Play Mode and player builds only clear copies: the lookup's index already leaves
+    ///     orphans out, ignores the order and keeps the first entry of a repeated GUID.
     /// </remarks>
     [InitializeOnLoad]
     internal static class GuidSceneRepair
@@ -36,8 +37,8 @@ namespace EmreeDev.UnityGuidReference.Editor
             EditorSceneManager.sceneOpened += (scene, _) => RepairOpened(scene);
             EditorSceneManager.sceneSaved += OnSceneSaved;
 
-            // Play Mode: each registry is repaired as its scene loads, before it registers its GUIDs.
-            GuidRegistry.EditorRepair = registry => Repair(registry);
+            // Play Mode: a copy's registry is cleared as its scene loads, before it registers its GUIDs.
+            GuidRegistry.EditorRepair = registry => ClearIfCopy(registry);
 
             // Scenes that were open before a domain reload or when the Editor started.
             OnNextUpdate(() =>
@@ -127,14 +128,16 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         private static bool Repair(GuidRegistry registry)
         {
-            GuidRegistryUtility.MarkChanged();
-            if (ClearIfCopy(registry))
+            bool copy = ClearIfCopy(registry);
+            bool changed = copy || RepairMerge(registry) > 0;
+
+            // Only for a repair that changed entries, and after it, so what reads registries sees the repaired ones.
+            if (changed)
             {
-                return true;
+                GuidRegistryUtility.MarkChanged(registry);
             }
 
-            RepairMerge(registry);
-            return false;
+            return copy;
         }
 
         /// <summary>
@@ -170,7 +173,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         ///     ambiguous, so the user has to resolve it.
         /// </summary>
         /// <returns>
-        ///     Returns the number of entries removed.
+        ///     The number of entries removed. Also 0 when the entries were only sorted.
         /// </returns>
         internal static int RepairMerge(GuidRegistry registry)
         {
@@ -240,8 +243,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Repairs each scene as a player build processes it. The scene file is left as it is. Play Mode repairs
-        ///     in <see cref="GuidRegistry" />'s Awake instead, before the registry registers its GUIDs.
+        ///     Clears copied scenes as a player build processes them. The scene file is left as it is. Play Mode
+        ///     clears them in <see cref="GuidRegistry" />'s Awake instead, before the registry registers its GUIDs.
         /// </summary>
         internal sealed class SceneProcessor : IProcessSceneWithReport
         {
@@ -255,10 +258,10 @@ namespace EmreeDev.UnityGuidReference.Editor
                     return;
                 }
 
-                GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+                GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
                 if (registry)
                 {
-                    Repair(registry);
+                    ClearIfCopy(registry);
                 }
             }
         }

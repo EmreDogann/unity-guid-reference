@@ -1,3 +1,6 @@
+using System;
+using UnityEngine;
+
 namespace EmreeDev.UnityGuidReference.Tests
 {
     public static class RuntimeTestData
@@ -13,15 +16,25 @@ namespace EmreeDev.UnityGuidReference.Tests
         public const string LidName = "Lid";
 
         // Not in sorted order on purpose: the registry sorts them.
-        public const string PlainGuid = "a1000000000000000000000000000001";
-        public const string ColliderGuid = "0b000000000000000000000000000002";
-        public const string InactiveGuid = "f3000000000000000000000000000003";
-        public const string CrateGuid = "5d000000000000000000000000000004";
-        public const string LidGuid = "7e000000000000000000000000000005";
+        public static readonly GUID PlainGuid = Parse("a1000000000000000000000000000001");
+        public static readonly GUID ColliderGuid = Parse("0b000000000000000000000000000002");
+        public static readonly GUID InactiveGuid = Parse("f3000000000000000000000000000003");
+        public static readonly GUID CrateGuid = Parse("5d000000000000000000000000000004");
+        public static readonly GUID LidGuid = Parse("7e000000000000000000000000000005");
 
         /// <summary>An entry whose target was deleted before the scene was saved.</summary>
-        public const string OrphanGuid = "c6000000000000000000000000000006";
+        public static readonly GUID OrphanGuid = Parse("c6000000000000000000000000000006");
 
         public const int RegisteredCount = 5;
+
+        public static GUID Parse(string text)
+        {
+            if (!GUID.TryParse(text, out GUID guid))
+            {
+                throw new ArgumentException($"{text} is not a GUID.");
+            }
+
+            return guid;
+        }
     }
 }

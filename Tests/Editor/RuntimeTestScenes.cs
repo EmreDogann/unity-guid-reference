@@ -55,12 +55,12 @@ namespace EmreeDev.UnityGuidReference.Tests
             var orphanTarget = new GameObject("Orphan");
 
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            GuidRegistryUtility.AddEntry(registry, Parse(RuntimeTestData.PlainGuid), plain);
-            GuidRegistryUtility.AddEntry(registry, Parse(RuntimeTestData.ColliderGuid), collider);
-            GuidRegistryUtility.AddEntry(registry, Parse(RuntimeTestData.InactiveGuid), inactive);
-            GuidRegistryUtility.AddEntry(registry, Parse(RuntimeTestData.CrateGuid), crate);
-            GuidRegistryUtility.AddEntry(registry, Parse(RuntimeTestData.LidGuid), lid);
-            GuidRegistryUtility.AddEntry(registry, Parse(RuntimeTestData.OrphanGuid), orphanTarget);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.PlainGuid, plain);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.ColliderGuid, collider);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.InactiveGuid, inactive);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.CrateGuid, crate);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.LidGuid, lid);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.OrphanGuid, orphanTarget);
             Object.DestroyImmediate(orphanTarget);
 
             EditorSceneManager.SaveScene(scene, RuntimeTestData.ScenePath);
@@ -98,16 +98,6 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             EditorBuildSettings.scenes =
                 EditorBuildSettings.scenes.Where(s => s.path != RuntimeTestData.ScenePath).ToArray();
-        }
-
-        private static GUID Parse(string guid)
-        {
-            if (!GUID.TryParse(guid, out GUID parsed))
-            {
-                throw new System.ArgumentException($"{guid} is not a GUID.");
-            }
-
-            return parsed;
         }
     }
 }

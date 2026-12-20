@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
+using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Editor
@@ -13,31 +14,11 @@ namespace EmreeDev.UnityGuidReference.Editor
     {
         internal const string UnsupportedMessage = "Only GameObjects and components can have GUIDs.";
         internal const string AssetMessage = "Assets can't have GUIDs. Only scene objects can.";
-        internal const string PrefabStageMessage =
-            "Objects in Prefab Mode can't have GUIDs. Create them on the prefab's instances in scenes.";
+        internal const string PrefabStageMessage = "Objects in Prefab Mode can't have GUIDs. Create them on the prefab's instances in scenes.";
         internal const string RegistryMessage = "The GUID registry can't have a GUID.";
         internal const string DontSaveMessage = "This object isn't saved with its scene (uses HideFlags.DontSaveInEditor), so it can't have a GUID.";
         internal const string UntitledSceneMessage = "Save the scene to create GUIDs.";
         internal const string NoIdentityMessage = "This object has no stable identity yet. Save the scene and try again.";
-
-        /// <summary>
-        ///     The object a GUID belongs to: a Transform or RectTransform stands for its GameObject. Null for
-        ///     anything else that can't have a GUID.
-        /// </summary>
-        private static Object GetGuidTarget(Object obj)
-        {
-            switch (obj)
-            {
-                case Transform transform when transform:
-                    return transform.gameObject;
-                case GameObject go when go:
-                    return go;
-                case Component component when component:
-                    return component;
-                default:
-                    return null;
-            }
-        }
 
         /// <summary>
         ///     Whether the object is the kind that can ever have a GUID: a GameObject or component in a scene, not in
@@ -45,14 +26,17 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static bool IsEligible(Object obj, out string reason)
         {
-            Object target = GetGuidTarget(obj);
-            if (!target)
+            return IsEligible(obj, out _, out _, out reason);
+        }
+
+        private static bool IsEligible(Object obj, out Object target, out GameObject go, out string reason)
+        {
+            if (!SceneObjects.GetGuidTarget(obj, out target, out go))
             {
                 reason = UnsupportedMessage;
                 return false;
             }
 
-            GameObject go = SceneObjects.GetGameObject(target);
             if (EditorUtility.IsPersistent(target))
             {
                 reason = AssetMessage;
@@ -75,15 +59,21 @@ namespace EmreeDev.UnityGuidReference.Editor
             return true;
         }
 
+        /// <summary>
+        ///     Checks if guid can be created in the current object.
+        /// </summary>
         internal static bool CanCreateGuid(Object obj, out string reason)
         {
-            if (!IsEligible(obj, out reason))
+            return CanCreateGuid(obj, out _, out _, out reason);
+        }
+
+        private static bool CanCreateGuid(Object obj, out Object target, out GameObject go, out string reason)
+        {
+            if (!IsEligible(obj, out target, out go, out reason))
             {
                 return false;
             }
 
-            Object target = GetGuidTarget(obj);
-            GameObject go = SceneObjects.GetGameObject(target);
             if (((target.hideFlags | go.hideFlags) & HideFlags.DontSaveInEditor) != 0)
             {
                 reason = DontSaveMessage;
@@ -107,23 +97,21 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The object's GUID: its main GUID if it has one, otherwise its deterministic GUID, written to its scene's
+        ///     Try to create the object's GUID: either its main GUID if it has one, otherwise its deterministic GUID, written to its scene's
         ///     registry. An orphan that holds that GUID is taken back, so creating a GUID again for the same object, or
         ///     for one that a prefab revert restored, gives the same value.
         /// </summary>
         internal static bool TryCreateGuid(Object obj, out GUID guid, out string reason)
         {
             guid = default;
-            if (!CanCreateGuid(obj, out reason))
+            if (!CanCreateGuid(obj, out Object target, out GameObject go, out reason))
             {
                 return false;
             }
 
-            Object target = GetGuidTarget(obj);
-
             using (new UndoGroup("Create GUID"))
             {
-                GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(SceneObjects.GetGameObject(target).scene);
+                GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(go.scene);
                 if (!TryGetMainGuid(target, registry, out guid))
                 {
                     guid = ComputeFreeHash(target, registry, out bool orphaned);
@@ -142,25 +130,25 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The object's main GUID (its lowest), the one new references use.
+        ///     The object's main GUID (it's lowest), the one new references use.
         /// </summary>
         internal static bool TryGetMainGuid(Object obj, out GUID guid)
         {
-            Object target = GetGuidTarget(obj);
-            return TryGetMainGuid(target, GetRegistryOf(target), out guid);
+            if (!TryGetRegistry(obj, out Object target, out GuidRegistry registry))
+            {
+                guid = default;
+                return false;
+            }
+
+            return TryGetMainGuid(target, registry, out guid);
         }
 
         /// <summary>
-        ///     The main GUID of <paramref name="target" />, a GUID target, read from its scene's
-        ///     <paramref name="registry" />, which may be null.
+        ///     The main GUID of <paramref name="target" />.
         /// </summary>
         private static bool TryGetMainGuid(Object target, GuidRegistry registry, out GUID guid)
         {
             guid = default;
-            if (!registry)
-            {
-                return false;
-            }
 
             // Entries are sorted, but a merge can leave them out of order until the scene's repair.
             string lowest = null;
@@ -176,24 +164,22 @@ namespace EmreeDev.UnityGuidReference.Editor
             return lowest != null && GUID.TryParse(lowest, out guid);
         }
 
-
         /// <summary>
         ///     The object's GUIDs, in registry order (ascending).
         /// </summary>
         internal static List<GUID> GetGuids(Object obj)
         {
-            Object target = GetGuidTarget(obj);
-            return GetGuids(target, GetRegistryOf(target));
+            return TryGetRegistry(obj, out Object target, out GuidRegistry registry)
+                ? GetGuids(target, registry)
+                : new List<GUID>();
         }
 
         /// <summary>
-        ///     Whether the object has a GUID. Cheaper than <see cref="GetGuids(Object)" />: it stops at the first one.
+        ///     Whether the object has a GUID.
         /// </summary>
         internal static bool HasGuid(Object obj)
         {
-            Object target = GetGuidTarget(obj);
-            GuidRegistry registry = GetRegistryOf(target);
-            if (!registry)
+            if (!TryGetRegistry(obj, out Object target, out GuidRegistry registry))
             {
                 return false;
             }
@@ -213,11 +199,6 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static List<GUID> GetGuids(Object target, GuidRegistry registry)
         {
             var guids = new List<GUID>();
-            if (!registry)
-            {
-                return guids;
-            }
-
             foreach (GuidRegistry.Entry entry in registry.Entries)
             {
                 if (entry.target == target && GUID.TryParse(entry.guid, out GUID guid))
@@ -230,24 +211,31 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Removes one of the object's GUIDs from its scene's registry. False if the object doesn't have that
-        ///     GUID, so a GUID of another object is never removed.
+        ///     Removes one of the object's GUIDs from its scene's registry.
         /// </summary>
+        /// <returns>
+        ///     False if the object doesn't have that GUID, so a GUID of another object is never removed.
+        /// </returns>
         internal static bool RemoveGuid(Object obj, GUID guid)
         {
-            Object target = GetGuidTarget(obj);
-            GuidRegistry registry = GetRegistryOf(target);
-            return registry && GetGuids(target, registry).Contains(guid) &&
+            return TryGetRegistry(obj, out Object target, out GuidRegistry registry) &&
+                   GetGuids(target, registry).Contains(guid) &&
                    GuidRegistryUtility.RemoveEntry(registry, guid);
         }
 
         /// <summary>
-        ///     Removes every GUID of the object. Returns how many were removed.
+        ///     Removes every GUID of the object.
         /// </summary>
+        /// <returns>
+        ///     The number of guids removed.
+        /// </returns>
         internal static int RemoveAllGuids(Object obj)
         {
-            Object target = GetGuidTarget(obj);
-            GuidRegistry registry = GetRegistryOf(target);
+            if (!TryGetRegistry(obj, out Object target, out GuidRegistry registry))
+            {
+                return 0;
+            }
+
             List<GUID> guids = GetGuids(target, registry);
             if (guids.Count == 0)
             {
@@ -274,8 +262,12 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static GUID ComputeHash(Object target, uint salt)
         {
-            GameObject go = SceneObjects.GetGameObject(target);
-            GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(go.scene.path);
+            if (!SceneObjects.TryGetScene(target, out Scene scene))
+            {
+                throw new System.ArgumentException("Only GameObjects and components have a hash.", nameof(target));
+            }
+
+            GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
             return GuidHash.Compute(sceneGuid, GetNormalizedFileId(target), salt);
         }
 
@@ -314,17 +306,22 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The object's fileID as the hash reads it: the same before and after an unpack.
+        ///     The object's fileID as the hash reads it (the same before and after an prefab unpack).
         /// </summary>
         private static ulong GetNormalizedFileId(Object target)
         {
             return GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(target));
         }
 
-        /// <summary>The registry of the scene that <paramref name="target" />, a GUID target or null, is in.</summary>
-        private static GuidRegistry GetRegistryOf(Object target)
+        /// <summary>
+        ///     Whether <paramref name="obj" /> is a GUID target whose scene has a registry.
+        /// </summary>
+        private static bool TryGetRegistry(Object obj, out Object target, out GuidRegistry registry)
         {
-            return target ? GuidRegistryUtility.TryGetRegistry(SceneObjects.GetGameObject(target).scene) : null;
+            registry = SceneObjects.GetGuidTarget(obj, out target, out GameObject go)
+                ? GuidRegistryUtility.TryGetRegistry(go.scene)
+                : null;
+            return registry;
         }
     }
 }

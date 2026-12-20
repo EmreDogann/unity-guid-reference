@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -6,17 +7,40 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference
 {
     /// <summary>
-    ///     The one lookup built from the loaded registries: GUID to object, and object to GUIDs.
+    ///     Resolves GUIDs through the transient index and the loaded scene registries.
     /// </summary>
     internal static class GuidLookup
     {
-        private static readonly Dictionary<GUID, Registration> ByGuid = new Dictionary<GUID, Registration>();
-        private static readonly Dictionary<EntityId, List<GUID>> ByObject = new Dictionary<EntityId, List<GUID>>();
+        /// <summary>List of currently loaded scene registries, in the order they were added.</summary>
+        private static readonly List<GuidRegistry> RegistryList = new List<GuidRegistry>();
 
         /// <summary>
-        ///     The number of registered GUIDs.
+        ///     Runtime-only GUIDs (code registrations, remapped duplicates and survivors of unloaded scenes).
         /// </summary>
-        internal static int Count => ByGuid.Count;
+        private static readonly GuidIndex TransientIndex = new GuidIndex();
+
+        /// <summary>The callbacks waiting for a GUID to stop resolving to its target. Each fires once.</summary>
+        private static readonly Dictionary<GUID, UnregisterWatcher> UnregisteredCallbacks = new Dictionary<GUID, UnregisterWatcher>();
+
+        /// <summary>Read-only list of currently loaded scene registries, in the order they were added.</summary>
+        internal static IReadOnlyList<GuidRegistry> Registries => RegistryList;
+
+        /// <summary>
+        ///     The number of distinct GUIDs in the lookup, for tests and diagnostics.
+        /// </summary>
+        internal static int Count
+        {
+            get
+            {
+                var all = new HashSet<GUID>(TransientIndex.Guids);
+                foreach (GuidRegistry registry in RegistryList)
+                {
+                    all.UnionWith(registry.Index.Guids);
+                }
+
+                return all.Count;
+            }
+        }
 
         /// <summary>
         ///     Clears the lookup before any scene loads.
@@ -24,63 +48,327 @@ namespace EmreeDev.UnityGuidReference
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         internal static void Reset()
         {
-            ByGuid.Clear();
-            ByObject.Clear();
+            RegistryList.Clear();
+            TransientIndex.Clear();
+            UnregisteredCallbacks.Clear();
+
+            SceneManager.sceneUnloaded -= CleanupTransients;
+            SceneManager.sceneUnloaded += CleanupTransients;
         }
 
         /// <summary>
-        ///     Registers every entry of <paramref name="registry" /> that has a target. A GUID that is already
-        ///     registered keeps its first registration; the skipped ones are reported in a warning.
+        ///     Adds a scene registry, or refreshes one already added.
         /// </summary>
-        internal static void Register(GuidRegistry registry)
+        internal static void AddRegistry(GuidRegistry registry)
         {
-            int skipped = 0;
-            int invalid = 0;
-            Object firstOwner = null;
-
-            foreach (GuidRegistry.Entry entry in registry.Entries)
+            bool added = !RegistryList.Contains(registry);
+            if (added)
             {
-                if (!GUID.TryParse(entry.guid, out GUID guid))
-                {
-                    invalid++;
-                    continue;
-                }
-
-                // An orphan has nothing to resolve to.
-                if (!entry.target)
-                {
-                    continue;
-                }
-
-                if (ByGuid.TryGetValue(guid, out Registration existing))
-                {
-                    skipped++;
-                    if (!firstOwner)
-                    {
-                        firstOwner = existing.Owner;
-                    }
-
-                    continue;
-                }
-
-                ByGuid.Add(guid, new Registration(entry.target, registry));
-                EntityId id = entry.target.GetEntityId();
-                if (!ByObject.TryGetValue(id, out List<GUID> guids))
-                {
-                    guids = new List<GUID>(1);
-                    ByObject.Add(id, guids);
-                }
-
-                guids.Add(guid);
+                RegistryList.Add(registry);
             }
 
-            string sceneName = registry.gameObject.scene.name;
-            if (skipped > 0)
+            int invalid = BuildIndex(registry, out int heldByScenes, out Object holder);
+            if (added)
             {
-                string otherScene = firstOwner is GuidRegistry other && other ? other.gameObject.scene.name : "another scene";
+                Warn(registry, invalid, heldByScenes, holder);
+            }
+
+            NotifyChanged();
+        }
+
+        /// <summary>
+        ///     Builds the registry's index. At runtime, a duplicate GUID that already resolves to an object is
+        ///     remapped to a new GUID in the transient index. <paramref name="heldByScenes" /> and
+        ///     <paramref name="holder" /> cover only those another scene holds, the ones worth a warning.
+        /// </summary>
+        /// <returns>The number of entries that have no valid GUID.</returns>
+        private static int BuildIndex(GuidRegistry registry, out int heldByScenes, out Object holder)
+        {
+            int invalid = registry.Index.Build(registry.Entries);
+            heldByScenes = 0;
+            holder = null;
+            if (!Application.isPlaying)
+            {
+                return invalid;
+            }
+
+            List<(GUID Guid, Object Target)> duplicates = null;
+            foreach (KeyValuePair<GUID, Object> pair in registry.Index)
+            {
+                Object target = pair.Value;
+                // A duplicate registry is added onto the end of the registry list, so TryResolve will always check
+                // every other registry for a pre-existing guid first.
+                if (TryResolve(pair.Key, out Object resolved) && !ReferenceEquals(resolved, target))
+                {
+                    if (!TransientIndex.TryResolve(pair.Key, out Object inTransient) || !inTransient)
+                    {
+                        heldByScenes++;
+                        holder ??= resolved;
+                    }
+
+                    (duplicates ??= new List<(GUID, Object)>()).Add((pair.Key, target));
+                }
+            }
+
+            if (duplicates == null)
+            {
+                return invalid;
+            }
+
+            foreach ((GUID oldGuid, Object target) in duplicates)
+            {
+                registry.Index.Remove(oldGuid);
+
+                // A rebuilt index gives the object the GUID it was given the first time.
+                if (!registry.Remapped.TryGetValue(oldGuid, out GUID guid))
+                {
+                    guid = NewGuid();
+                    registry.Remapped.Add(oldGuid, guid);
+                }
+
+                TransientIndex.Set(guid, target);
+            }
+
+            return invalid;
+        }
+
+        /// <summary>
+        ///     Removes a scene registry.
+        /// </summary>
+        internal static void RemoveRegistry(GuidRegistry registry)
+        {
+            int position = RegistryList.IndexOf(registry);
+            if (position < 0)
+            {
+                return;
+            }
+
+            // At runtime, targets in the registry that are alive in another scene will keep their GUIDs.
+            if (Application.isPlaying)
+            {
+                Scene scene = registry.gameObject.scene;
+                foreach (KeyValuePair<GUID, Object> pair in registry.Index)
+                {
+                    Object target = pair.Value;
+                    if (SceneObjects.TryGetScene(target, out Scene targetScene) && targetScene != scene &&
+                        ResolvesTo(pair.Key, target))
+                    {
+                        TransientIndex.Set(pair.Key, target);
+                    }
+                }
+            }
+
+            // Remapped GUIDs stay in the transient index until their targets are destroyed.
+            RegistryList.RemoveAt(position);
+            registry.Index.Clear();
+            registry.Remapped.Clear();
+            NotifyChanged();
+        }
+
+        /// <summary>
+        ///     Rebuilds an added registry's index after its entries change.
+        /// </summary>
+        internal static void Refresh(GuidRegistry registry)
+        {
+            if (RegistryList.Contains(registry))
+            {
+                BuildIndex(registry, out _, out _);
+                NotifyChanged();
+            }
+        }
+
+        /// <summary>
+        ///     Registers a <paramref name="target" /> for <paramref name="guid" /> in the transient index.
+        /// </summary>
+        /// <returns>False if <paramref name="guid" /> already resolves to a different object.</returns>
+        internal static bool TryRegister(GUID guid, Object target)
+        {
+            if (TryResolve(guid, out Object existing) && existing)
+            {
+                return ReferenceEquals(existing, target);
+            }
+
+            TransientIndex.Set(guid, target);
+            FlushStaleWatcher(guid, target);
+            return true;
+        }
+
+        /// <summary>
+        ///     A new random GUID that resolves to nothing.
+        /// </summary>
+        internal static GUID NewGuid()
+        {
+            GUID guid;
+            do
+            {
+                guid = GUID.Generate();
+            } while (guid == default || TryResolve(guid, out _));
+
+            return guid;
+        }
+
+        /// <summary>
+        ///     Removes <paramref name="guid" /> from the transient index.
+        /// </summary>
+        internal static bool Unregister(GUID guid)
+        {
+            if (!TransientIndex.Remove(guid))
+            {
+                return false;
+            }
+
+            Notify(guid);
+            return true;
+        }
+
+        /// <summary>
+        ///     Finds the first object listed for a GUID, or else a destroyed one.
+        /// </summary>
+        internal static bool TryResolve(GUID guid, out Object target)
+        {
+            bool found = TransientIndex.TryResolve(guid, out target);
+            if (found && target)
+            {
+                return true;
+            }
+
+            foreach (GuidRegistry registry in RegistryList)
+            {
+                if (!registry.Index.TryResolve(guid, out Object listed))
+                {
+                    continue;
+                }
+
+                if (listed)
+                {
+                    target = listed;
+                    return true;
+                }
+
+                // Found a destroyed target.
+                if (!found)
+                {
+                    found = true;
+                    target = listed;
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        ///     Whether <paramref name="guid" /> resolves to <paramref name="target" />.
+        /// </summary>
+        private static bool ResolvesTo(GUID guid, Object target)
+        {
+            return TryResolve(guid, out Object resolved) && ReferenceEquals(resolved, target);
+        }
+
+        /// <summary>
+        ///     The GUIDs that resolve to <paramref name="target" />, or null.
+        /// </summary>
+        internal static List<GUID> GetGuids(Object target)
+        {
+            if (!target)
+            {
+                return null;
+            }
+
+            // The transient index is checked first, so its GUIDs for a target resolve to it.
+            EntityId id = target.GetEntityId();
+            List<GUID> found = TransientIndex.GetGuids(id) is { } transient ? new List<GUID>(transient) : null;
+            foreach (GuidRegistry registry in RegistryList)
+            {
+                if (registry.Index.GetGuids(id) is not { } listed)
+                {
+                    continue;
+                }
+
+                foreach (GUID guid in listed)
+                {
+                    if (ResolvesTo(guid, target))
+                    {
+                        (found ??= new List<GUID>(listed.Count)).Add(guid);
+                    }
+                }
+            }
+
+            return found;
+        }
+
+        /// <summary>
+        ///     Calls <paramref name="callback" /> once <paramref name="guid" /> stops resolving to <paramref name="target" />.
+        /// </summary>
+        internal static void AddUnregisteredCallback(GUID guid, Object target, Action callback)
+        {
+            UnregisterWatcher watcher = FlushStaleWatcher(guid, target);
+            if (watcher == null)
+            {
+                watcher = new UnregisterWatcher(target);
+                UnregisteredCallbacks.Add(guid, watcher);
+            }
+
+            if (!watcher.Callbacks.Contains(callback))
+            {
+                watcher.Callbacks.Add(callback);
+            }
+        }
+
+        internal static void RemoveUnregisteredCallback(GUID guid, Action callback)
+        {
+            if (UnregisteredCallbacks.TryGetValue(guid, out UnregisterWatcher watcher) && watcher.Callbacks.Remove(callback) &&
+                watcher.Callbacks.Count == 0)
+            {
+                UnregisteredCallbacks.Remove(guid);
+            }
+        }
+
+        /// <summary>
+        ///     Cleanup the transient index's destroyed targets when a scene unloads.
+        /// </summary>
+        private static void CleanupTransients(Scene unloaded)
+        {
+            List<GUID> destroyed = null;
+            foreach (KeyValuePair<GUID, Object> pair in TransientIndex)
+            {
+                if (!pair.Value)
+                {
+                    (destroyed ??= new List<GUID>()).Add(pair.Key);
+                }
+            }
+
+            if (destroyed == null)
+            {
+                return;
+            }
+
+            foreach (GUID guid in destroyed)
+            {
+                TransientIndex.Remove(guid);
+            }
+
+            NotifyChanged();
+        }
+
+        /// <summary>
+        ///     Warns about a new registry's GUIDs that another scene holds (remapped at runtime, skipped in the Editor)
+        ///     and about its entries with no valid GUID.
+        /// </summary>
+        private static void Warn(GuidRegistry registry, int invalid, int heldByScenes, Object holder)
+        {
+            string sceneName = registry.gameObject.scene.name;
+            if (heldByScenes > 0)
+            {
+                SceneObjects.TryGetScene(holder, out Scene holderScene);
                 Debug.LogWarning(
-                    $"[GuidRegistry] {skipped} GUID(s) in scene '{sceneName}' are already registered by '{otherScene}'. " +
-                    "The first registration is kept, and these were skipped.", registry);
+                    $"[GuidRegistry] {heldByScenes} GUID(s) in scene '{sceneName}' are already registered by " +
+                    $"'{holderScene.name}'. Did you duplicate the scene? Their objects in '{sceneName}' were given new GUIDs; references that hold " +
+                    "the old GUIDs still resolve to the first objects.",
+                    registry);
+            }
+            else if (!Application.isPlaying)
+            {
+                WarnSkipped(registry, sceneName);
             }
 
             if (invalid > 0)
@@ -90,82 +378,109 @@ namespace EmreeDev.UnityGuidReference
             }
         }
 
-        /// <summary>
-        ///     Removes the registrations <paramref name="registry" /> made.
-        ///     Note: A target that is still alive in another scene, such as one moved with
-        ///     <see cref="Object.DontDestroyOnLoad" />, stays registered.
-        /// </summary>
-        internal static void Unregister(GuidRegistry registry)
+        private static void WarnSkipped(GuidRegistry registry, string sceneName)
         {
-            Scene registryScene = registry.gameObject.scene;
-
-            foreach (GuidRegistry.Entry entry in registry.Entries)
+            int position = RegistryList.IndexOf(registry);
+            int skipped = 0;
+            GuidRegistry holder = null;
+            foreach (GUID guid in registry.Index.Guids)
             {
-                if (!GUID.TryParse(entry.guid, out GUID guid) ||
-                    !ByGuid.TryGetValue(guid, out Registration registration) ||
-                    !ReferenceEquals(registration.Owner, registry))
+                for (int i = 0; i < position; i++)
                 {
-                    continue;
-                }
-
-                Object target = registration.Target;
-                if (SceneObjects.TryGetScene(target, out Scene targetScene) && targetScene != registryScene)
-                {
-                    continue;
-                }
-
-                ByGuid.Remove(guid);
-                EntityId id = target ? target.GetEntityId() : registration.TargetId;
-                if (ByObject.TryGetValue(id, out List<GUID> guids))
-                {
-                    guids.Remove(guid);
-                    if (guids.Count == 0)
+                    if (RegistryList[i].Index.Contains(guid))
                     {
-                        ByObject.Remove(id);
+                        skipped++;
+                        holder ??= RegistryList[i];
+                        break;
                     }
                 }
             }
+
+            if (skipped > 0)
+            {
+                Debug.LogWarning(
+                    $"[GuidRegistry] {skipped} GUID(s) in scene '{sceneName}' are already registered by " +
+                    $"'{holder.gameObject.scene.name}'. The first registration is kept, and these were skipped.",
+                    registry);
+            }
         }
 
         /// <summary>
-        ///     Finds the object a GUID stands for. Can return null for a destroyed object yet to be cleaned up.
+        ///     Triggers the callbacks of every watched GUID that no longer resolves to its object.
         /// </summary>
-        internal static bool TryResolve(GUID guid, out Object target)
+        private static void NotifyChanged()
         {
-            if (ByGuid.TryGetValue(guid, out Registration registration))
+            if (UnregisteredCallbacks.Count == 0)
             {
-                target = registration.Target;
-                return true;
+                return;
             }
 
-            target = null;
-            return false;
+            // A copy of the keys, because callbacks can add and remove watchers.
+            foreach (GUID guid in new List<GUID>(UnregisteredCallbacks.Keys))
+            {
+                Notify(guid);
+            }
+        }
+
+        private static void Notify(GUID guid)
+        {
+            // Checked here, since an earlier callback can change the lookup.
+            if (UnregisteredCallbacks.TryGetValue(guid, out UnregisterWatcher watcher) &&
+                !ResolvesTo(guid, watcher.Target))
+            {
+                UnregisteredCallbacks.Remove(guid);
+                Invoke(watcher.Callbacks);
+            }
         }
 
         /// <summary>
-        ///     The GUIDs registered for <paramref name="target" />, in registration order.
+        ///     Like <see cref="Notify" />, when the caller knows <paramref name="guid" /> resolves to <paramref name="target" />.
         /// </summary>
-        internal static IReadOnlyList<GUID> GetGuids(Object target)
+        /// <returns>The GUID's watcher afterward, or null.</returns>
+        private static UnregisterWatcher FlushStaleWatcher(GUID guid, Object target)
         {
-            if (target && ByObject.TryGetValue(target.GetEntityId(), out List<GUID> guids))
+            if (!UnregisteredCallbacks.TryGetValue(guid, out UnregisterWatcher watcher) ||
+                ReferenceEquals(watcher.Target, target))
             {
-                return guids;
+                // Not stale, early out.
+                return watcher;
             }
 
-            return System.Array.Empty<GUID>();
+            UnregisteredCallbacks.Remove(guid);
+            Invoke(watcher.Callbacks);
+
+            // A callback can add a watcher for the GUID, so we need to check again here.
+            UnregisteredCallbacks.TryGetValue(guid, out watcher);
+            return watcher;
         }
 
-        private readonly struct Registration
+        private static void Invoke(List<Action> callbacks)
+        {
+            foreach (Action callback in callbacks)
+            {
+                try
+                {
+                    callback();
+                }
+                catch (Exception exception)
+                {
+                    Debug.LogException(exception);
+                }
+            }
+        }
+
+        /// <summary>
+        ///     The object a GUID resolved to when its first callback was added, and the callbacks to trigger once it
+        ///     no longer does.
+        /// </summary>
+        private sealed class UnregisterWatcher
         {
             public readonly Object Target;
-            public readonly EntityId TargetId;
-            public readonly Object Owner;
+            public readonly List<Action> Callbacks = new List<Action>(1);
 
-            public Registration(Object target, GuidRegistry owner)
+            public UnregisterWatcher(Object target)
             {
                 Target = target;
-                TargetId = target.GetEntityId();
-                Owner = owner;
             }
         }
     }

@@ -23,7 +23,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             EditorHeaderItemUtility.Register(Draw);
 
-            Undo.undoRedoEvent += (in UndoRedoInfo _) => Cache.Clear();
+            // Undo and redo change GuidRegistryUtility.Version, which TryGetState checks.
             EditorApplication.hierarchyChanged += Cache.Clear;
             ObjectChangeEvents.changesPublished += (ref ObjectChangeEventStream _) => Cache.Clear();
             EditorSceneManager.sceneSaved += _ => Cache.Clear();

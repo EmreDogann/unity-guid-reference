@@ -123,6 +123,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.AreEqual(restored, GetEntry(scene, guid).target);
             Assert.AreEqual(count, GuidRegistryUtility.TryGetRegistry(scene).Entries.Count, "No entry was added.");
+            Assert.AreSame(restored, GuidManager.ResolveGuid(guid));
         }
 
         [Test]

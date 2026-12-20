@@ -25,28 +25,18 @@ namespace EmreeDev.UnityGuidReference.Tests
             VariantOfNested
         }
 
-        [Test]
-        public void Unpack_KeepsNormalizedFileIds(
-            [Values] PrefabKind kind,
-            [Values(PrefabUnpackMode.OutermostRoot, PrefabUnpackMode.Completely)] PrefabUnpackMode mode)
+        public enum UnpackPlan
         {
-            Scene scene = CreateScene();
-            GameObject asset = CreatePrefabs(scene)[kind];
-            GameObject instance = InstantiatePrefab(asset, scene);
-            instance.name = "Instance";
-            Dictionary<string, ulong> before = GetNormalizedIds(instance);
-
-            Unpack(instance, mode);
-            CollectionAssert.AreEquivalent(before, GetNormalizedIds(instance), "In memory after unpack");
-
-            scene = SaveAndReopen(scene);
-            GameObject reopened = FindRoot(scene, "Instance");
-            CollectionAssert.AreEquivalent(before, GetNormalizedIds(reopened), "After save and reload");
+            Completely,
+            OneLevelAtATime
         }
 
-        /// <summary>Unpacks one level at a time, outermost first, until no prefab instance is left.</summary>
+        /// <summary>
+        ///     Unpacks completely, or one level at a time, outermost first, until no prefab instance is left. The scene
+        ///     is saved and reloaded after each unpack.
+        /// </summary>
         [Test]
-        public void Unpack_OneLevelAtATime_KeepsNormalizedFileIds([Values] PrefabKind kind)
+        public void Unpack_KeepsNormalizedFileIds([Values] PrefabKind kind, [Values] UnpackPlan plan)
         {
             Scene scene = CreateScene();
             GameObject instance = InstantiatePrefab(CreatePrefabs(scene)[kind], scene);
@@ -63,13 +53,15 @@ namespace EmreeDev.UnityGuidReference.Tests
                     break;
                 }
 
-                Unpack(next, PrefabUnpackMode.OutermostRoot);
-                CollectionAssert.AreEquivalent(before, GetNormalizedIds(instance), $"After unpacking level {level}");
+                Unpack(next, plan == UnpackPlan.Completely ? PrefabUnpackMode.Completely : PrefabUnpackMode.OutermostRoot);
+                CollectionAssert.AreEquivalent(before, GetNormalizedIds(instance), $"In memory after unpack {level}");
+
+                scene = SaveAndReopen(scene);
+                instance = FindRoot(scene, "Instance");
+                CollectionAssert.AreEquivalent(before, GetNormalizedIds(instance), $"After unpack {level}, saved and reloaded");
             }
 
             Assert.IsFalse(PrefabUtility.IsPartOfPrefabInstance(instance), "Some prefab instance is left.");
-            scene = SaveAndReopen(scene);
-            CollectionAssert.AreEquivalent(before, GetNormalizedIds(FindRoot(scene, "Instance")), "After save and reload");
         }
 
         /// <summary>
