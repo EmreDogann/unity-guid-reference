@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -108,8 +107,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The object's GUID: its main GUID if it has one, otherwise a new deterministic GUID written to its
-        ///     scene's registry. Creating a GUID again for the same object gives the same value.
+        ///     The object's GUID: its main GUID if it has one, otherwise its deterministic GUID, written to its scene's
+        ///     registry. An orphan that holds that GUID is taken back, so creating a GUID again for the same object, or
+        ///     for one that a prefab revert restored, gives the same value.
         /// </summary>
         internal static bool TryCreateGuid(Object obj, out GUID guid, out string reason)
         {
@@ -126,8 +126,15 @@ namespace EmreeDev.UnityGuidReference.Editor
                 GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(SceneObjects.GetGameObject(target).scene);
                 if (!TryGetMainGuid(target, registry, out guid))
                 {
-                    guid = ComputeFreeHash(target, registry);
-                    GuidRegistryUtility.AddEntry(registry, guid, target);
+                    guid = ComputeFreeHash(target, registry, out bool orphaned);
+                    if (orphaned)
+                    {
+                        GuidRegistryUtility.Reclaim(registry, guid, target);
+                    }
+                    else
+                    {
+                        GuidRegistryUtility.AddEntry(registry, guid, target);
+                    }
                 }
             }
 
@@ -135,7 +142,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The object's main GUID, the one new references use.
+        ///     The object's main GUID (its lowest), the one new references use.
         /// </summary>
         internal static bool TryGetMainGuid(Object obj, out GUID guid)
         {
@@ -155,34 +162,20 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
+            // Entries are sorted, but a merge can leave them out of order until the scene's repair.
+            string lowest = null;
             foreach (GuidRegistry.Entry entry in registry.Entries)
             {
-                if (entry.isMain && entry.target == target && GUID.TryParse(entry.guid, out guid))
+                if (entry.target == target && GUID.TryParse(entry.guid, out _) &&
+                    (lowest == null || string.CompareOrdinal(entry.guid, lowest) < 0))
                 {
-                    return true;
+                    lowest = entry.guid;
                 }
             }
 
-            return false;
+            return lowest != null && GUID.TryParse(lowest, out guid);
         }
 
-        /// <summary>
-        ///     Makes <paramref name="guid" /> the object's main GUID, the one new references use. Recorded for Undo.
-        /// </summary>
-        internal static bool SetMainGuid(Object obj, GUID guid)
-        {
-            Object target = GetGuidTarget(obj);
-            GuidRegistry registry = GetRegistryOf(target);
-            if (!registry || !GetGuids(target, registry).Contains(guid))
-            {
-                return false;
-            }
-
-            using (new UndoGroup("Make GUID Main"))
-            {
-                return GuidRegistryUtility.SetMain(registry, guid);
-            }
-        }
 
         /// <summary>
         ///     The object's GUIDs, in registry order (ascending).
@@ -287,17 +280,34 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The object's first hash that isn't all zero and that no entry or kept orphan in its scene's
-        ///     <paramref name="registry" /> already holds.
+        ///     The object's first hash that isn't all zero and that no entry in its scene's <paramref name="registry" /> holds.
+        ///     <paramref name="orphaned" /> tells whether an orphan holds it.
         /// </summary>
-        private static GUID ComputeFreeHash(Object target, GuidRegistry registry)
+        private static GUID ComputeFreeHash(Object target, GuidRegistry registry, out bool orphaned)
         {
-            var taken = new HashSet<string>(registry.Entries.Select(entry => entry.guid));
+            var taken = new Dictionary<string, bool>();
+            foreach (GuidRegistry.Entry entry in registry.Entries)
+            {
+                taken[entry.guid] = (taken.TryGetValue(entry.guid, out bool live) && live) || entry.target;
+            }
+
             for (uint salt = 0;; salt++)
             {
                 GUID guid = ComputeHash(target, salt);
-                if (guid != default && !taken.Contains(guid.ToString()))
+                if (guid == default)
                 {
+                    continue;
+                }
+
+                if (!taken.TryGetValue(guid.ToString(), out bool live))
+                {
+                    orphaned = false;
+                    return guid;
+                }
+
+                if (!live)
+                {
+                    orphaned = true;
                     return guid;
                 }
             }

@@ -44,18 +44,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID guid = CreateGuid(go);
             Assert.IsTrue(scene.isDirty, "Create");
 
-            GUID merged = AddMergedGuid(scene, go);
-            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
-            Assert.IsTrue(GuidUtility.SetMainGuid(go, merged));
-            Assert.IsTrue(scene.isDirty, "Make Main");
-
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
             Assert.IsTrue(GuidUtility.RemoveGuid(go, guid));
             Assert.IsTrue(scene.isDirty, "Remove");
         }
 
         [Test]
-        public void Create_Twice_ReturnsSameGuid()
+        public void Create_Twice_ReturnsSameGuid_InOneUndoStep()
         {
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
@@ -65,6 +60,8 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.AreEqual(first, second);
             Assert.AreEqual(1, GuidRegistryUtility.TryGetRegistry(scene).Entries.Count);
+            Undo.PerformUndo();
+            CollectionAssert.IsEmpty(GuidUtility.GetGuids(go), "The second Create GUID added an Undo step.");
         }
 
         [Test]
@@ -93,188 +90,79 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void Create_Undo()
+        public void Create_CollidingWithALiveEntry_UsesNextSalt()
         {
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
-
-            CreateGuid(go);
-            Undo.PerformUndo();
-
-            CollectionAssert.IsEmpty(GuidUtility.GetGuids(go));
-        }
-
-        [Test]
-        public void Create_WhenItHasOne_AddsNoUndoStep()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            CreateGuid(go);
-
-            CreateGuid(go);
-            Undo.PerformUndo();
-
-            CollectionAssert.IsEmpty(GuidUtility.GetGuids(go), "The one undo should remove the GUID itself.");
-        }
-
-        [Test]
-        public void Create_AfterRemove_ReturnsSameGuid()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GUID first = CreateGuid(go);
-
-            Assert.IsTrue(GuidUtility.RemoveGuid(go, first));
-            CollectionAssert.IsEmpty(GuidUtility.GetGuids(go));
-
-            Assert.AreEqual(first, CreateGuid(go));
-        }
-
-        [Test]
-        public void Create_CollidingWithOrphan_UsesNextSalt()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GameObject doomed = CreateGameObject(scene);
+            GameObject other = CreateGameObject(scene, "Other");
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            GuidRegistryUtility.AddEntry(registry, GuidUtility.ComputeHash(go, 0), doomed);
-            Object.DestroyImmediate(doomed);
+            GuidRegistryUtility.AddEntry(registry, GuidUtility.ComputeHash(go, 0), other);
 
             Assert.AreEqual(GuidUtility.ComputeHash(go, 1), CreateGuid(go));
+            Assert.AreEqual(2, registry.Entries.Count);
+        }
+
+        /// <summary>With salt 1, a live entry already holds the unsalted hash.</summary>
+        [Test]
+        public void Create_HashHeldByAnOrphan_TakesTheOrphanBack([Values(0u, 1u)] uint salt)
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene, "Kept");
+            GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
+            if (salt == 1)
+            {
+                GuidRegistryUtility.AddEntry(registry, GuidUtility.ComputeHash(go, 0), CreateGameObject(scene, "Other"));
+            }
+
+            GUID hash = GuidUtility.ComputeHash(go, salt);
+            AddOrphan(registry, hash);
+
+            Assert.AreEqual(hash, CreateGuid(go));
+            Assert.AreEqual((int)salt + 1, registry.Entries.Count, "Create GUID added an entry.");
+            Assert.AreEqual(go, GetEntry(scene, hash).target);
+            Assert.AreEqual("Kept", GetEntry(scene, hash).label, "The label is written again for the new target.");
+
+            Undo.PerformUndo();
+            Assert.IsFalse(GetEntry(scene, hash).target, "Undo leaves the entry an orphan again.");
         }
 
         [Test]
-        public void Main_IsTheFirstGuid()
+        public void Main_IsTheLowestGuid()
         {
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
             GUID first = CreateGuid(go);
-            AddMergedGuid(scene, go);
+            GUID highest = Parse("ffffffffffffffffffffffffffffffff");
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.TryGetRegistry(scene), highest, go);
+            AssertMain(go, first, "A higher GUID took main.");
 
-            Assert.AreEqual(2, GuidUtility.GetGuids(go).Count);
-            Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
-            Assert.AreEqual(first, main);
-        }
-
-        [Test]
-        public void RemovingMain_MakesTheLowestRemainingMain()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GUID first = CreateGuid(go);
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
-            GUID high = Parse("f0000000000000000000000000000001");
-            GUID low = Parse("10000000000000000000000000000002");
-            GuidRegistryUtility.AddEntry(registry, high, go);
-            GuidRegistryUtility.AddEntry(registry, low, go);
-
-            Assert.IsTrue(GuidUtility.RemoveGuid(go, first));
-
-            Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
-            Assert.AreEqual(low, main);
-            Assert.AreEqual(low, CreateGuid(go));
-        }
-
-        [Test]
-        public void RemovingAnotherGuid_KeepsMain()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GUID first = CreateGuid(go);
             GUID merged = AddMergedGuid(scene, go);
+            Assert.AreEqual(3, GuidUtility.GetGuids(go).Count);
+            AssertMain(go, merged, "A lower GUID didn't take main.");
+            Assert.AreEqual(merged, CreateGuid(go), "Create GUID gives back the main GUID.");
+
+            Assert.IsTrue(GuidUtility.RemoveGuid(go, highest));
+            AssertMain(go, merged, "Removing a higher GUID changed main.");
 
             Assert.IsTrue(GuidUtility.RemoveGuid(go, merged));
-
-            Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
-            Assert.AreEqual(first, main);
+            AssertMain(go, first, "Removing main didn't make the lowest remaining GUID main.");
         }
 
         [Test]
-        public void MakeMain_MovesTheMark()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GUID first = CreateGuid(go);
-            GUID second = AddMergedGuid(scene, go);
-
-            Assert.IsTrue(GuidUtility.SetMainGuid(go, second));
-
-            Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
-            Assert.AreEqual(second, main);
-            Assert.AreEqual(second, CreateGuid(go));
-            CollectionAssert.AreEquivalent(new[] { first, second }, GuidUtility.GetGuids(go));
-        }
-
-        [Test]
-        public void MakeMain_ClearsTheOthers()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GameObject other = CreateGameObject(scene, "Other");
-            GUID first = CreateGuid(go);
-            GUID second = AddMergedGuid(scene, go);
-            GUID otherGuid = CreateGuid(other);
-            GuidUtility.SetMainGuid(other, otherGuid);
-
-            GuidUtility.SetMainGuid(go, first);
-            GuidUtility.SetMainGuid(go, second);
-
-            foreach (GuidRegistry.Entry entry in GuidRegistryUtility.TryGetRegistry(scene).Entries)
-            {
-                bool expected = entry.guid == second.ToString() || entry.guid == otherGuid.ToString();
-                Assert.AreEqual(expected, entry.isMain, entry.label);
-            }
-        }
-
-        [Test]
-        public void MakeMain_Undo()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GUID first = CreateGuid(go);
-            GUID second = AddMergedGuid(scene, go);
-
-            GuidUtility.SetMainGuid(go, second);
-            Undo.PerformUndo();
-
-            Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
-            Assert.AreEqual(first, main);
-        }
-
-        [Test]
-        public void Main_TwoMarkedAfterMerge_LowestWins()
+        public void Main_IsTheLowestEvenWhenEntriesAreOutOfOrder()
         {
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
             GUID high = Parse("f0000000000000000000000000000001");
             GUID low = Parse("10000000000000000000000000000002");
-            GuidRegistryUtility.AddEntry(registry, high, go);
-            GuidRegistryUtility.AddEntry(registry, low, go);
 
-            // "Keep both blocks" after a merge where each side made a different GUID main.
-            var serializedRegistry = new SerializedObject(registry);
-            SerializedProperty entries = serializedRegistry.FindProperty(nameof(GuidRegistry.entries));
-            for (int i = 0; i < entries.arraySize; i++)
-            {
-                entries.GetArrayElementAtIndex(i).FindPropertyRelative(nameof(GuidRegistry.Entry.isMain)).boolValue = true;
-            }
-
-            serializedRegistry.ApplyModifiedProperties();
+            // A merge can leave the entries unsorted until the scene's repair runs.
+            AddRaw(registry, high, go);
+            AddRaw(registry, low, go);
 
             Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
             Assert.AreEqual(low, main);
-        }
-
-        [Test]
-        public void MakeMain_RefusesAGuidTheObjectDoesNotHave()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GameObject other = CreateGameObject(scene, "Other");
-            CreateGuid(go);
-
-            Assert.IsFalse(GuidUtility.SetMainGuid(go, CreateGuid(other)));
         }
 
         [Test]
@@ -293,20 +181,6 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Undo.PerformUndo();
             CollectionAssert.AreEquivalent(new[] { first, second }, GuidUtility.GetGuids(go));
-        }
-
-        [Test]
-        public void Remove_Undo()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GUID guid = CreateGuid(go);
-
-            Undo.IncrementCurrentGroup();
-            GuidUtility.RemoveGuid(go, guid);
-            Undo.PerformUndo();
-
-            CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(go));
         }
 
         [Test]
@@ -333,12 +207,23 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void Refuse_Asset()
+        public void Refuse_TargetsThatCantHaveAGuid()
         {
             Scene scene = CreateScene();
-            GameObject asset = CreatePrefabAsset(new GameObject("Asset"), "Asset");
-
-            AssertRefused(asset, GuidUtility.AssetMessage, scene);
+            GameObject dontSave = CreateGameObject(scene);
+            dontSave.hideFlags = HideFlags.DontSave;
+            var notInScene = ScriptableObject.CreateInstance<ScriptableObject>();
+            try
+            {
+                AssertRefused(CreatePrefabAsset(new GameObject("Asset"), "Asset"), GuidUtility.AssetMessage, scene);
+                AssertRefused(dontSave, GuidUtility.DontSaveMessage, scene);
+                AssertRefused(notInScene, GuidUtility.UnsupportedMessage, scene);
+                AssertRefused(null, GuidUtility.UnsupportedMessage, scene);
+            }
+            finally
+            {
+                Object.DestroyImmediate(notInScene);
+            }
         }
 
         [Test]
@@ -361,16 +246,6 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void Refuse_DontSave()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            go.hideFlags = HideFlags.DontSave;
-
-            AssertRefused(go, GuidUtility.DontSaveMessage, scene);
-        }
-
-        [Test]
         public void Refuse_Registry()
         {
             Scene scene = CreateScene();
@@ -381,22 +256,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(GuidUtility.TryCreateGuid(registry.gameObject, out _, out reason));
             Assert.AreEqual(GuidUtility.RegistryMessage, reason);
             Assert.AreEqual(0, registry.Entries.Count);
-        }
-
-        [Test]
-        public void Refuse_Unsupported()
-        {
-            Scene scene = CreateScene();
-            var notInScene = ScriptableObject.CreateInstance<ScriptableObject>();
-            try
-            {
-                AssertRefused(notInScene, GuidUtility.UnsupportedMessage, scene);
-                AssertRefused(null, GuidUtility.UnsupportedMessage, scene);
-            }
-            finally
-            {
-                Object.DestroyImmediate(notInScene);
-            }
         }
 
         [Test]
@@ -461,6 +320,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             // The normalised fileID is the same before and after an unpack, so the hash still matches.
             Assert.AreEqual(GuidUtility.ComputeHash(instanceLid.gameObject, 0), lidGuid);
+            AssertNoGuidData(PrefabPath("Crate"), crateGuid, lidGuid, colliderGuid);
         }
 
         [Test]
@@ -498,22 +358,6 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void PrefabFile_HasNoGuidData_AfterApply()
-        {
-            Scene scene = CreateScene();
-            var crateRoot = new GameObject("Crate");
-            new GameObject("Lid").transform.SetParent(crateRoot.transform);
-            GameObject crate = InstantiatePrefab(CreatePrefabAsset(crateRoot, "Crate"), scene);
-            GUID rootGuid = CreateGuid(crate);
-            GUID lidGuid = CreateGuid(crate.transform.GetChild(0).gameObject);
-
-            crate.transform.GetChild(0).localPosition = Vector3.one;
-            ApplyInstance(crate);
-
-            AssertNoGuidData(PrefabPath("Crate"), rootGuid, lidGuid);
-        }
-
-        [Test]
         public void PrefabFile_HasNoGuidData_AfterCreatePrefab()
         {
             Scene scene = CreateScene();
@@ -526,15 +370,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(go));
         }
 
-        /// <summary>
-        ///     A second GUID for the object, as a version control merge leaves one: an entry the hash didn't make. It
-        ///     sorts below any hash, so the tests also show that "lowest" doesn't beat the main mark.
-        /// </summary>
-        private static GUID AddMergedGuid(Scene scene, Object target)
+        private static void AssertMain(Object target, GUID expected, string message)
         {
-            GUID merged = Parse(MergedGuidText);
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(scene), merged, target);
-            return merged;
+            Assert.IsTrue(GuidUtility.TryGetMainGuid(target, out GUID main), message);
+            Assert.AreEqual(expected, main, message);
         }
 
         private static void AssertRefused(Object target, string message, Scene scene)

@@ -278,7 +278,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             if (isMain && showTag)
             {
-                var tag = new Label("main") { tooltip = "Main GUID: New references to this object will use this." };
+                var tag = new Label("main") { tooltip = "Main GUID: the lowest. New references to this object use it." };
                 tag.AddToClassList("guid-popup__tag");
                 row.Add(tag);
             }
@@ -286,13 +286,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             row.AddManipulator(new ContextualMenuManipulator(evt =>
             {
                 evt.menu.AppendAction("Copy GUID", _ => EditorGUIUtility.systemCopyBuffer = guid.ToString());
-                evt.menu.AppendAction("Make Main GUID", _ =>
-                    {
-                        GuidUtility.SetMainGuid(target, guid);
-                        Rebuild();
-                    },
-                    _ => isMain ? DropdownMenuAction.Status.Checked | DropdownMenuAction.Status.Disabled
-                        : DropdownMenuAction.Status.Normal);
             }));
 
             const string removeTooltip = "Remove GUID";

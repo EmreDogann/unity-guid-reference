@@ -9,8 +9,7 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Finds, creates and edits scene registries. Every edit keeps the registry's two rules: entries must be
-    ///     sorted by GUID, and only one entry marked main for each object (<see cref="NormalizeMain" />).
+    ///     Finds, creates and edits scene registries. Every edit keeps the entries sorted by GUID.
     /// </summary>
     internal static class GuidRegistryUtility
     {
@@ -145,53 +144,22 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Marks <paramref name="guid" /> as the main GUID of its target.
-        ///     False if the registry has no entry for it, or the entry is an orphan.
+        ///     Points the orphan entry for <paramref name="guid" /> at <paramref name="target" />, a GUID target in the
+        ///     registry's scene, and writes its label again. False if the registry has no orphan for that GUID.
         /// </summary>
-        internal static bool SetMain(GuidRegistry registry, GUID guid)
+        internal static bool Reclaim(GuidRegistry registry, GUID guid, Object target)
         {
-            List<GuidRegistry.Entry> entries = registry.entries;
             string guidText = guid.ToString();
-
-            int index = FindIndexOf(entries, guidText);
-            Object target = index < 0 ? null : entries[index].target;
-            if (!target)
+            int index = registry.entries.FindIndex(entry => entry.guid == guidText && !entry.target);
+            if (index < 0)
             {
                 return false;
             }
 
             Record(registry);
-            for (int i = 0; i < entries.Count; i++)
-            {
-                GuidRegistry.Entry entry = entries[i];
-                if (entry.target == target)
-                {
-                    entry.isMain = entry.guid == guidText;
-                    entries[i] = entry;
-                }
-            }
-
+            registry.entries[index] = CreateEntry(guid, target);
             Changed(registry);
             return true;
-        }
-
-        /// <summary>
-        ///     Sets the Editor-only rebind hint of the entry for <paramref name="guid" />.
-        /// </summary>
-        internal static void SetRebindHint(GuidRegistry registry, GUID guid, Object instanceRoot, Object source)
-        {
-            int index = FindIndexOf(registry.entries, guid.ToString());
-            if (index < 0)
-            {
-                throw new ArgumentException($"The registry has no entry for {guid}.", nameof(guid));
-            }
-
-            Record(registry);
-            GuidRegistry.Entry entry = registry.entries[index];
-            entry.hintInstanceRoot = instanceRoot;
-            entry.hintSource = source;
-            registry.entries[index] = entry;
-            Changed(registry);
         }
 
         internal static GuidRegistry.Entry CreateEntry(GUID guid, Object target)
@@ -205,44 +173,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             };
         }
 
-        /// <summary>
-        ///     Leaves exactly one entry marked main for each live target: its first marked entry, or its first entry
-        ///     when none is marked.
-        /// </summary>
-        internal static void NormalizeMain(List<GuidRegistry.Entry> entries)
-        {
-            var marked = new HashSet<Object>();
-            foreach (GuidRegistry.Entry entry in entries)
-            {
-                if (entry.target && entry.isMain)
-                {
-                    marked.Add(entry.target);
-                }
-            }
-
-            var decided = new HashSet<Object>();
-            for (int i = 0; i < entries.Count; i++)
-            {
-                GuidRegistry.Entry entry = entries[i];
-                if (!entry.target)
-                {
-                    continue;
-                }
-
-                bool isMain = !decided.Contains(entry.target) && (entry.isMain || !marked.Contains(entry.target));
-                if (isMain)
-                {
-                    decided.Add(entry.target);
-                }
-
-                if (entry.isMain != isMain)
-                {
-                    entry.isMain = isMain;
-                    entries[i] = entry;
-                }
-            }
-        }
-
         private static void Record(GuidRegistry registry)
         {
             Undo.RecordObject(registry, "Edit GUIDs");
@@ -250,8 +180,6 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private static void Changed(GuidRegistry registry)
         {
-            NormalizeMain(registry.entries);
-
             Undo.FlushUndoRecordObjects();
             MarkChanged();
         }

@@ -16,28 +16,19 @@ namespace EmreeDev.UnityGuidReference.Tests
     /// </summary>
     public class GuidMergeRepairTests : GuidTestFixture
     {
-        /// <summary>Appends an entry as a merge would, unsorted and unchecked.</summary>
-        private static void AddRaw(GuidRegistry registry, string guid, Object target, bool isMain = false)
-        {
-            GuidRegistry.Entry entry = GuidRegistryUtility.CreateEntry(Parse(guid), target);
-            entry.isMain = isMain;
-            registry.entries.Add(entry);
-        }
-
         [Test]
-        public void SameGuidOnOneObjectTwice_BecomesOneEntry_KeepingMain()
+        public void SameGuidOnOneObjectTwice_BecomesOneEntry()
         {
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
             GUID guid = CreateGuid(go);
             GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
-            AddRaw(registry, guid.ToString(), go, true);
+            AddRaw(registry, guid, go);
 
             Assert.AreEqual(1, GuidSceneRepair.RepairMerge(registry));
 
             Assert.AreEqual(1, registry.Entries.Count);
             Assert.AreEqual(guid.ToString(), registry.Entries[0].guid);
-            Assert.IsTrue(registry.Entries[0].isMain);
         }
 
         [Test]
@@ -48,48 +39,14 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject second = CreateGameObject(scene, "Second");
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            AddRaw(registry, MergedGuidText, second);
-            AddRaw(registry, MergedGuidText, first);
+            AddRaw(registry, Parse(MergedGuidText), second);
+            AddRaw(registry, Parse(MergedGuidText), first);
 
             Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry));
 
             CollectionAssert.AreEqual(new[] { Parse(MergedGuidText) }, GuidUtility.GetGuids(first));
             CollectionAssert.AreEqual(new[] { Parse(MergedGuidText) }, GuidUtility.GetGuids(second));
             Assert.AreEqual(second, registry.Entries[0].target, "The file's order stays within a GUID.");
-        }
-
-        [Test]
-        public void ObjectWithoutMain_GetsItsLowestGuidMarked()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
-            GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            AddRaw(registry, "f0000000000000000000000000000001", go);
-            AddRaw(registry, MergedGuidText, go);
-
-            GuidSceneRepair.RepairMerge(registry);
-
-            Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
-            Assert.AreEqual(Parse(MergedGuidText), main);
-            Assert.AreEqual(1, registry.Entries.Count(e => e.isMain));
-        }
-
-        [Test]
-        public void ObjectWithTwoMarkedMain_KeepsOnlyTheLowest()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
-            GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            AddRaw(registry, "f0000000000000000000000000000001", go, true);
-            AddRaw(registry, MergedGuidText, go, true);
-
-            GuidSceneRepair.RepairMerge(registry);
-
-            Assert.AreEqual(1, registry.Entries.Count(e => e.isMain));
-            Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
-            Assert.AreEqual(Parse(MergedGuidText), main);
         }
 
         [Test]
@@ -108,32 +65,23 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void UnsortedEntries_AreSorted()
+        public void CleanRegistry_IsLeftAlone_AndUnsortedEntriesAreSorted()
         {
             Scene scene = CreateScene();
             CreateGuid(CreateGameObject(scene, "A"));
             CreateGuid(CreateGameObject(scene, "B"));
             CreateGuid(CreateGameObject(scene, "C"));
             GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
-            registry.entries.Reverse();
-
-            Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry));
-
-            string[] guids = registry.Entries.Select(e => e.guid).ToArray();
-            CollectionAssert.AreEqual(guids.OrderBy(g => g, System.StringComparer.Ordinal).ToArray(), guids);
-        }
-
-        [Test]
-        public void CleanRegistry_IsLeftAlone()
-        {
-            Scene scene = CreateScene();
-            CreateGuid(CreateGameObject(scene, "A"));
-            CreateGuid(CreateGameObject(scene, "B"));
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
             var before = registry.entries;
 
             Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry));
-            Assert.AreSame(before, registry.entries);
+            Assert.AreSame(before, registry.entries, "A clean registry's list was replaced.");
+
+            registry.entries.Reverse();
+            Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry), "Sorting was counted as a repair.");
+
+            string[] guids = registry.Entries.Select(e => e.guid).ToArray();
+            CollectionAssert.AreEqual(guids.OrderBy(g => g, System.StringComparer.Ordinal).ToArray(), guids);
         }
 
         [Test]

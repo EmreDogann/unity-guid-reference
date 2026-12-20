@@ -166,9 +166,8 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         /// <summary>
         ///     Repairs potential remnants of a merge: sorts the entries, merges ones that give one object the same
-        ///     GUID twice, drops orphans that share a GUID with a live entry, and leaves one main GUID per object
-        ///     (the lowest marked, or the lowest when none is). A GUID on two different objects is ambiguous, so the
-        ///     user has to resolve.
+        ///     GUID twice, and drops orphans that share a GUID with a live entry. A GUID on two different objects is
+        ///     ambiguous, so the user has to resolve it.
         /// </summary>
         /// <returns>
         ///     Returns the number of entries removed.
@@ -185,14 +184,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 repeats |= order == 0;
             }
 
-            int removed = 0;
-            if (!sorted || repeats)
-            {
-                removed = SortAndDeduplicate(registry);
-            }
-
-            GuidRegistryUtility.NormalizeMain(registry.entries);
-            return removed;
+            return sorted && !repeats ? 0 : SortAndDeduplicate(registry);
         }
 
         /// <summary>
@@ -233,17 +225,9 @@ namespace EmreeDev.UnityGuidReference.Editor
                     continue;
                 }
 
-                int keptIndex = kept.FindIndex(keptEntry => keptEntry.target == entry.target);
-                if (keptIndex < 0)
+                if (!kept.Exists(keptEntry => keptEntry.target == entry.target))
                 {
                     kept.Add(entry);
-                }
-                else if (entry.isMain)
-                {
-                    // A copy of an entry that was already found. If this copy was the main GUID, then keep this instead.
-                    GuidRegistry.Entry keptEntry = kept[keptIndex];
-                    keptEntry.isMain = true;
-                    kept[keptIndex] = keptEntry;
                 }
             }
 

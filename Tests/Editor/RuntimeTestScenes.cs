@@ -44,17 +44,11 @@ namespace EmreeDev.UnityGuidReference.Tests
             var collider = plain.AddComponent<BoxCollider>();
             var inactive = new GameObject(RuntimeTestData.InactiveName);
             inactive.SetActive(false);
-            var controlMaterial = new Material(Shader.Find("Hidden/InternalErrorShader"));
-            AssetDatabase.CreateAsset(controlMaterial, RuntimeTestData.ControlMaterialPath);
-            plain.AddComponent<MeshRenderer>().sharedMaterial = controlMaterial;
 
             var crateRoot = new GameObject(RuntimeTestData.CrateName);
             new GameObject(RuntimeTestData.LidName).transform.SetParent(crateRoot.transform);
             GameObject crateAsset = PrefabUtility.SaveAsPrefabAsset(crateRoot, RuntimeTestData.CratePrefabPath);
             Object.DestroyImmediate(crateRoot);
-            var hintRoot = new GameObject("HintOnly");
-            GameObject hintAsset = PrefabUtility.SaveAsPrefabAsset(hintRoot, RuntimeTestData.HintPrefabPath);
-            Object.DestroyImmediate(hintRoot);
 
             var crate = (GameObject)PrefabUtility.InstantiatePrefab(crateAsset, scene);
             GameObject lid = crate.transform.GetChild(0).gameObject;
@@ -67,7 +61,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistryUtility.AddEntry(registry, Parse(RuntimeTestData.CrateGuid), crate);
             GuidRegistryUtility.AddEntry(registry, Parse(RuntimeTestData.LidGuid), lid);
             GuidRegistryUtility.AddEntry(registry, Parse(RuntimeTestData.OrphanGuid), orphanTarget);
-            GuidRegistryUtility.SetRebindHint(registry, Parse(RuntimeTestData.CrateGuid), crate, hintAsset);
             Object.DestroyImmediate(orphanTarget);
 
             EditorSceneManager.SaveScene(scene, RuntimeTestData.ScenePath);

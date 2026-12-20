@@ -63,6 +63,38 @@ namespace EmreeDev.UnityGuidReference.Tests
             return guid;
         }
 
+        /// <summary>
+        ///     Adds a second GUID for <paramref name="target" />, as a version control merge leaves one: an entry the
+        ///     hash didn't make. It sorts below any hash.
+        /// </summary>
+        protected static GUID AddMergedGuid(Scene scene, Object target)
+        {
+            GUID merged = Parse(MergedGuidText);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(scene), merged, target);
+            return merged;
+        }
+
+        /// <summary>Appends an entry as a merge would, unsorted and unchecked.</summary>
+        protected static void AddRaw(GuidRegistry registry, GUID guid, Object target)
+        {
+            registry.entries.Add(GuidRegistryUtility.CreateEntry(guid, target));
+        }
+
+        /// <summary>Adds an entry for <paramref name="guid" /> whose target is then destroyed.</summary>
+        protected static void AddOrphan(GuidRegistry registry, GUID guid)
+        {
+            GameObject doomed = CreateGameObject(registry.gameObject.scene, "Doomed");
+            GuidRegistryUtility.AddEntry(registry, guid, doomed);
+            Object.DestroyImmediate(doomed);
+        }
+
+        internal static GuidRegistry.Entry GetEntry(Scene scene, GUID guid)
+        {
+            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            Assert.IsNotNull(registry, $"{scene.path} has no registry.");
+            return registry.Entries.Single(entry => entry.guid == guid.ToString());
+        }
+
         protected static GameObject FindRoot(Scene scene, string name)
         {
             GameObject go = scene.GetRootGameObjects().FirstOrDefault(root => root.name == name);

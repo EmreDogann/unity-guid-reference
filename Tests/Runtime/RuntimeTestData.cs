@@ -7,9 +7,6 @@ namespace EmreeDev.UnityGuidReference.Tests
         public const string ScenePath = Folder + "/" + SceneName + ".unity";
         public const string CratePrefabPath = Folder + "/Crate.prefab";
 
-        public const string HintPrefabPath = Folder + "/HintOnly.prefab";
-        public const string ControlMaterialPath = Folder + "/Control.mat";
-
         public const string PlainName = "Plain";
         public const string InactiveName = "Inactive";
         public const string CrateName = "Crate";

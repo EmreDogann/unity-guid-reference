@@ -53,15 +53,6 @@ namespace EmreeDev.UnityGuidReference.Tests
                             p.IndexOf("layout", System.StringComparison.OrdinalIgnoreCase) >= 0)
                 .ToArray();
             CollectionAssert.IsEmpty(layoutProblems);
-
-            // The hint prefab is referenced only by the Editor-only rebind hint.
-            string[] packedPaths = report.packedAssets.SelectMany(p => p.contents)
-                .Select(c => c.sourceAssetPath)
-                .Distinct()
-                .ToArray();
-            // Control: an asset referenced by an ordinary field is listed, so the list can show the hint prefab.
-            CollectionAssert.Contains(packedPaths, RuntimeTestData.ControlMaterialPath);
-            CollectionAssert.DoesNotContain(packedPaths, RuntimeTestData.HintPrefabPath);
         }
     }
 }

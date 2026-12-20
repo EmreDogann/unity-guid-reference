@@ -60,17 +60,8 @@ namespace EmreeDev.UnityGuidReference
             /// <summary>The target's type, for display only.</summary>
             public string typeName;
 
-            /// <summary>Human Readable label for debugging.</summary>
+            /// <summary>The target's hierarchy path and component type, written once at creation, for display only.</summary>
             public string label;
-
-            /// <summary>Rebind hint: the prefab instance root the target belonged to.</summary>
-            public Object hintInstanceRoot;
-
-            /// <summary>Rebind hint: the target's corresponding object in the prefab asset.</summary>
-            public Object hintSource;
-
-            /// <summary>Chosen by the user as the main GUID of its target: new references use it.</summary>
-            public bool isMain;
 #endif
         }
     }
