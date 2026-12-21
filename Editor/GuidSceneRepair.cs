@@ -154,7 +154,10 @@ namespace EmreeDev.UnityGuidReference.Editor
             bool copy = SceneExists(registry.sceneGuid);
             if (copy)
             {
+                // The copy's references to those GUIDs would resolve to the original's objects.
+                var guids = new HashSet<string>(registry.entries.Select(entry => entry.guid), StringComparer.Ordinal);
                 registry.entries = new List<GuidRegistry.Entry>();
+                GuidReferenceUtility.ClearReferences(registry.gameObject.scene, guids);
             }
 
             registry.sceneGuid = sceneGuid;

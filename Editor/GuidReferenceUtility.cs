@@ -102,6 +102,69 @@ namespace EmreeDev.UnityGuidReference.Editor
                 AssetDatabase.LoadAssetAtPath<SceneAsset>(scene.path);
         }
 
+        /// <summary>
+        ///     Clears the references inside <paramref name="scene" /> that hold one of <paramref name="guids" />.
+        /// </summary>
+        /// <returns>The number of references cleared.</returns>
+        internal static int ClearReferences(Scene scene, ICollection<string> guids)
+        {
+            if (guids.Count == 0)
+            {
+                return 0;
+            }
+
+            int cleared = 0;
+            foreach (GameObject root in scene.GetRootGameObjects())
+            {
+                foreach (MonoBehaviour behaviour in root.GetComponentsInChildren<MonoBehaviour>(true))
+                {
+                    // Null for a missing script.
+                    if (behaviour)
+                    {
+                        cleared += ClearReferences(behaviour, guids);
+                    }
+                }
+            }
+
+            return cleared;
+        }
+
+        private static int ClearReferences(Object obj, ICollection<string> guids)
+        {
+            using var serializedObject = new SerializedObject(obj);
+            SerializedProperty iterator = serializedObject.GetIterator();
+            int cleared = 0;
+            while (iterator.Next(true))
+            {
+                if (iterator.propertyType != SerializedPropertyType.String || iterator.name != GuidReferenceBase.GuidField ||
+                    !guids.Contains(iterator.stringValue))
+                {
+                    continue;
+                }
+
+                string path = iterator.propertyPath;
+                int parentEnd = path.LastIndexOf('.');
+                if (parentEnd < 0)
+                {
+                    continue;
+                }
+
+                SerializedProperty reference = serializedObject.FindProperty(path.Substring(0, parentEnd));
+                if (reference is { propertyType: SerializedPropertyType.Generic } && reference.boxedValue is GuidReferenceBase)
+                {
+                    Clear(reference);
+                    cleared++;
+                }
+            }
+
+            if (cleared > 0)
+            {
+                serializedObject.ApplyModifiedPropertiesWithoutUndo();
+            }
+
+            return cleared;
+        }
+
         /// <summary>The object a reference to <paramref name="type" /> resolves to for <paramref name="target" />.</summary>
         internal static Object As(Object target, Type type)
         {

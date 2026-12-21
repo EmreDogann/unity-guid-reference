@@ -16,7 +16,8 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Assigning GUID references in the Editor, through <see cref="GuidReferenceUtility" /> and the drawer.
+    ///     Assigning GUID references in the Editor, through <see cref="GuidReferenceUtility" /> and the drawer, and
+    ///     copied scenes resetting their references (design rule 7).
     /// </summary>
     public class GuidReferenceTests : GuidTestFixture
     {
@@ -178,6 +179,29 @@ namespace EmreeDev.UnityGuidReference.Tests
             {
                 CloseWindows();
             }
+        }
+
+        [Test]
+        public void CopiedScene_ClearsReferencesToItsOwnGuids_AndKeepsOthers()
+        {
+            GameObject local = CreateGameObject(_owner, "Local");
+            Assert.IsTrue(GuidReferenceUtility.TryCreateAndAssign(Property(nameof(GuidReferenceHolder.gameObjectRef)), local, out string reason), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryCreateAndAssign(Property(nameof(GuidReferenceHolder.colliderRef)), _collider, out reason), reason);
+            _holder.array = new[] { new GuidReference(_holder.gameObjectRef.Guid) };
+            GUID localGuid = _holder.gameObjectRef.Guid;
+            GUID colliderGuid = _holder.colliderRef.Guid;
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+            string copyPath = CopySceneFile(_owner.path, "OwnerCopy");
+            Scene copy = EditorSceneManager.OpenScene(copyPath, OpenSceneMode.Single);
+
+            var copyHolder = FindRoot(copy, "Holder").GetComponent<GuidReferenceHolder>();
+            Assert.IsFalse(copyHolder.gameObjectRef.HasGuid, "The copy still references the original's GUID.");
+            Assert.IsFalse(copyHolder.array[0].HasGuid, "A reference in an array kept the original's GUID.");
+            Assert.AreEqual(colliderGuid, copyHolder.colliderRef.Guid, "A reference into another scene was cleared.");
+
+            Scene original = EditorSceneManager.OpenScene(ScenePath("Owner"), OpenSceneMode.Single);
+            Assert.AreEqual(localGuid, FindRoot(original, "Holder").GetComponent<GuidReferenceHolder>().gameObjectRef.Guid);
         }
 
         [Test]
