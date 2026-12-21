@@ -12,8 +12,6 @@ namespace EmreeDev.UnityGuidReference
         private readonly Dictionary<GUID, Object> targets = new Dictionary<GUID, Object>();
         private readonly Dictionary<EntityId, List<GUID>> guids = new Dictionary<EntityId, List<GUID>>();
 
-        internal int Count => targets.Count;
-
         internal Dictionary<GUID, Object>.KeyCollection Guids => targets.Keys;
 
         public Dictionary<GUID, Object>.Enumerator GetEnumerator()

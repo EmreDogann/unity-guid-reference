@@ -48,7 +48,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(cube));
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(cube.GetComponent<BoxCollider>()));
             GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(copy);
-            CollectionAssert.IsEmpty(registry.Entries, "The copy kept orphans or merged GUIDs.");
+            CollectionAssert.IsEmpty(registry.entries, "The copy kept orphans or merged GUIDs.");
             Assert.AreEqual(SceneGuidOf(copy), registry.sceneGuid);
 
             CollectionAssert.AreEquivalent(new[] { cubeGuid, merged }, GuidUtility.GetGuids(FindRoot(original, "Cube")));
@@ -78,7 +78,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(original.isDirty, "The original was saved too.");
 
             copy = SaveAndReopen(copy);
-            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(copy).Entries);
+            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(copy).entries);
             Assert.IsFalse(copy.isDirty, "The saved copy was repaired again.");
         }
 
@@ -181,7 +181,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
                 if (Recorded != null && report != null && registry)
                 {
-                    Recorded.AddRange(registry.Entries.Select(e => e.guid));
+                    Recorded.AddRange(registry.entries.Select(e => e.guid));
                 }
             }
         }

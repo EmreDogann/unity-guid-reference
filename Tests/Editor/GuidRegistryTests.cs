@@ -79,10 +79,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistryUtility.AddEntry(registry, GuidB, b);
 
             CollectionAssert.AreEqual(new[] { GuidA.ToString(), GuidB.ToString(), GuidC.ToString() },
-                registry.Entries.Select(e => e.guid));
+                registry.entries.Select(e => e.guid));
 
             Undo.PerformUndo();
-            CollectionAssert.AreEqual(new[] { GuidA.ToString(), GuidC.ToString() }, registry.Entries.Select(e => e.guid));
+            CollectionAssert.AreEqual(new[] { GuidA.ToString(), GuidC.ToString() }, registry.entries.Select(e => e.guid));
         }
 
         [Test]
@@ -119,19 +119,19 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreNotSame(before, registry, "The reopened scene has a new registry object.");
             Assert.AreEqual(scene, registry.gameObject.scene);
             Assert.AreEqual(HideFlags.HideInHierarchy | HideFlags.NotEditable, registry.gameObject.hideFlags);
-            Assert.AreEqual(3, registry.Entries.Count);
+            Assert.AreEqual(3, registry.entries.Count);
 
-            GuidRegistry.Entry plainEntry = registry.Entries[0];
+            GuidRegistry.Entry plainEntry = registry.entries[0];
             Assert.AreEqual("Plain", ((GameObject)plainEntry.target).name);
             Assert.AreEqual(typeof(GameObject).FullName, plainEntry.typeName);
             Assert.AreEqual("Plain", plainEntry.label);
             Assert.AreSame(plainEntry.target, GuidManager.ResolveGuid(GuidA), "The lookup resolves the reopened object.");
 
-            GuidRegistry.Entry colliderEntry = registry.Entries[1];
+            GuidRegistry.Entry colliderEntry = registry.entries[1];
             Assert.IsInstanceOf<BoxCollider>(colliderEntry.target);
             Assert.AreEqual("Plain \u00b7 BoxCollider", colliderEntry.label);
 
-            var lid = (GameObject)registry.Entries[2].target;
+            var lid = (GameObject)registry.entries[2].target;
             Assert.AreEqual("Lid", lid.name);
             Assert.IsTrue(PrefabUtility.IsPartOfPrefabInstance(lid));
         }

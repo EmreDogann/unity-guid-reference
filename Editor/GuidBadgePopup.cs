@@ -15,13 +15,6 @@ namespace EmreeDev.UnityGuidReference.Editor
         private const string StyleSheetPath =
             "Packages/com.emreedev.unityguidreference/Editor/Styles/GuidBadgePopup.uss";
 
-        // Keep in sync with the stylesheet: .guid-popup width, header and row heights, list padding, border.
-        private const float Width = 380;
-        private const float HeaderHeight = 32;
-        private const float RowHeight = 24;
-        private const float ListPadding = 10;
-        private const float Border = 1;
-
         // The element PopupWindow wraps the content in. Unity's theme gives it the popup's border.
         private const string PopupWrapperClass = "unity-popup-window-root";
 
@@ -31,16 +24,6 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal GuidBadgePopup(Object[] targets)
         {
             _targets = targets;
-        }
-
-        /// <summary>
-        ///     Used only where PopupWindow draws with IMGUI. With UI Toolkit content it sizes the window from the
-        ///     content's layout instead.
-        /// </summary>
-        public override Vector2 GetWindowSize()
-        {
-            int rows = _targets.Length == 1 ? GuidUtility.GetGuids(_targets[0]).Count + 1 : 1;
-            return new Vector2(Width, HeaderHeight + ListPadding + rows * RowHeight + 2 * Border);
         }
 
         public override VisualElement CreateGUI()

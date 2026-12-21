@@ -152,7 +152,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             // Entries are sorted, but a merge can leave them out of order until the scene's repair.
             string lowest = null;
-            foreach (GuidRegistry.Entry entry in registry.Entries)
+            foreach (GuidRegistry.Entry entry in registry.entries)
             {
                 if (entry.target == target && GUID.TryParse(entry.guid, out _) &&
                     (lowest == null || string.CompareOrdinal(entry.guid, lowest) < 0))
@@ -199,7 +199,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static List<GUID> GetGuids(Object target, GuidRegistry registry)
         {
             var guids = new List<GUID>();
-            foreach (GuidRegistry.Entry entry in registry.Entries)
+            foreach (GuidRegistry.Entry entry in registry.entries)
             {
                 if (entry.target == target && GUID.TryParse(entry.guid, out GUID guid))
                 {
@@ -268,7 +268,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
-            return GuidHash.Compute(sceneGuid, GetNormalizedFileId(target), salt);
+            return GuidHash.Compute(sceneGuid, GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(target)), salt);
         }
 
         /// <summary>
@@ -278,7 +278,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static GUID ComputeFreeHash(Object target, GuidRegistry registry, out bool orphaned)
         {
             var taken = new Dictionary<string, bool>();
-            foreach (GuidRegistry.Entry entry in registry.Entries)
+            foreach (GuidRegistry.Entry entry in registry.entries)
             {
                 taken[entry.guid] = (taken.TryGetValue(entry.guid, out bool live) && live) || entry.target;
             }
@@ -303,14 +303,6 @@ namespace EmreeDev.UnityGuidReference.Editor
                     return guid;
                 }
             }
-        }
-
-        /// <summary>
-        ///     The object's fileID as the hash reads it (the same before and after an prefab unpack).
-        /// </summary>
-        private static ulong GetNormalizedFileId(Object target)
-        {
-            return GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(target));
         }
 
         /// <summary>

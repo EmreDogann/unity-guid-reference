@@ -113,7 +113,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             GameObject instance = CreateCrateInstance(out Scene scene);
             GUID guid = CreateGuid(instance.GetComponent<BoxCollider>());
-            int count = GuidRegistryUtility.TryGetRegistry(scene).Entries.Count;
+            int count = GuidRegistryUtility.TryGetRegistry(scene).entries.Count;
             Remove(instance.GetComponent<BoxCollider>());
             PrefabUtility.GetRemovedComponents(instance).Single().Revert();
             BoxCollider restored = instance.GetComponent<BoxCollider>();
@@ -122,7 +122,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(guid, CreateGuid(restored));
 
             Assert.AreEqual(restored, GetEntry(scene, guid).target);
-            Assert.AreEqual(count, GuidRegistryUtility.TryGetRegistry(scene).Entries.Count, "No entry was added.");
+            Assert.AreEqual(count, GuidRegistryUtility.TryGetRegistry(scene).entries.Count, "No entry was added.");
             Assert.AreSame(restored, GuidManager.ResolveGuid(guid));
         }
 

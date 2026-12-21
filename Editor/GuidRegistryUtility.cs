@@ -135,7 +135,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
             }
 
-            foreach (GuidRegistry.Entry entry in registry.Entries)
+            foreach (GuidRegistry.Entry entry in registry.entries)
             {
                 if (entry.target && GUID.TryParse(entry.guid, out GUID guid) && !registry.Index.Contains(guid))
                 {

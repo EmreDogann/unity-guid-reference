@@ -87,7 +87,7 @@ namespace EmreeDev.UnityGuidReference
         /// <returns>The number of entries that have no valid GUID.</returns>
         private static int BuildIndex(GuidRegistry registry, out int heldByScenes, out Object holder)
         {
-            int invalid = registry.Index.Build(registry.Entries);
+            int invalid = registry.Index.Build(registry.entries);
             heldByScenes = 0;
             holder = null;
             if (!Application.isPlaying)

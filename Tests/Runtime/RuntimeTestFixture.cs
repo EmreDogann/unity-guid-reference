@@ -79,7 +79,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             _created.Add(obj);
         }
 
-        protected static GuidRegistry FindRegistry(Scene scene)
+        internal static GuidRegistry FindRegistry(Scene scene)
         {
             foreach (GameObject root in scene.GetRootGameObjects())
             {

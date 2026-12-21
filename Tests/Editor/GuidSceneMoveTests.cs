@@ -35,7 +35,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             MoveToScene(mover, second);
             yield return null;
 
-            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(first).Entries);
+            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(first).entries);
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover));
             CollectionAssert.AreEqual(new[] { colliderGuid }, GuidUtility.GetGuids(collider));
             CollectionAssert.AreEqual(new[] { childGuid }, GuidUtility.GetGuids(child));
@@ -44,12 +44,12 @@ namespace EmreeDev.UnityGuidReference.Tests
             Undo.PerformUndo();
             yield return null;
             Assert.AreEqual(first, mover.scene);
-            Assert.AreEqual(3, GuidRegistryUtility.TryGetRegistry(first).Entries.Count, "One Undo didn't undo both.");
+            Assert.AreEqual(3, GuidRegistryUtility.TryGetRegistry(first).entries.Count, "One Undo didn't undo both.");
             Assert.IsNull(GuidRegistryUtility.TryGetRegistry(second), "Undo kept the registry the move created.");
 
             Undo.PerformRedo();
             yield return null;
-            Assert.AreEqual(3, GuidRegistryUtility.TryGetRegistry(second).Entries.Count, "Redo didn't move the GUIDs.");
+            Assert.AreEqual(3, GuidRegistryUtility.TryGetRegistry(second).entries.Count, "Redo didn't move the GUIDs.");
 
             // Saving warns about any cross-scene reference left in the first scene's registry.
             Scene reopened = SaveAndReopen(second);
@@ -87,7 +87,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
 
             Assert.AreEqual(0, warnings, "Unity found the registry referencing the dropped object.");
-            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(first).Entries);
+            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(first).entries);
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover));
             CollectionAssert.AreEqual(new[] { childGuid }, GuidUtility.GetGuids(child));
 
@@ -112,7 +112,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield return null;
 
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover));
-            Assert.AreSame(mover, GuidRegistryUtility.TryGetRegistry(scene).Entries[0].target);
+            Assert.AreSame(mover, GuidRegistryUtility.TryGetRegistry(scene).entries[0].target);
         }
 
         /// <summary>Drops <paramref name="dragged" /> onto <paramref name="target" /> as the Hierarchy window does.</summary>
@@ -139,7 +139,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Undo.SetTransformParent(mover.transform, parent.transform, "Reparent Mover");
             yield return null;
 
-            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(first).Entries);
+            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(first).entries);
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover));
             Assert.AreEqual("Parent/Mover", GetEntry(untitled, guid).label, "The label has the new hierarchy path.");
 
@@ -169,7 +169,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 new Regex(@"'Blocked' moved to scene 'Second', which already uses its GUID .* stays in scene 'First'"));
             yield return null;
 
-            Assert.AreEqual(2, secondRegistry.Entries.Count, "The orphan wasn't replaced.");
+            Assert.AreEqual(2, secondRegistry.entries.Count, "The orphan wasn't replaced.");
             Assert.AreEqual(freed, GetEntry(second, freedGuid).target);
             Assert.AreEqual(holder, GetEntry(second, blockedGuid).target);
             Assert.AreEqual(blocked, GetEntry(first, blockedGuid).target, "The blocked GUID didn't stay behind.");

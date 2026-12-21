@@ -1,3 +1,4 @@
+using System;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
@@ -46,6 +47,20 @@ namespace EmreeDev.UnityGuidReference
 
             scene = go.scene;
             return true;
+        }
+
+        /// <summary>
+        ///     <paramref name="target" /> as a <paramref name="type" />, or its Transform if it's a GameObject and a
+        ///     Transform is asked for, otherwise null.
+        /// </summary>
+        internal static Object As(Object target, Type type)
+        {
+            if (type.IsInstanceOfType(target))
+            {
+                return target;
+            }
+
+            return target is GameObject go && go && type.IsInstanceOfType(go.transform) ? go.transform : null;
         }
     }
 }

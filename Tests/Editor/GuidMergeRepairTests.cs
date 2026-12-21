@@ -27,8 +27,8 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.AreEqual(1, GuidSceneRepair.RepairMerge(registry));
 
-            Assert.AreEqual(1, registry.Entries.Count);
-            Assert.AreEqual(guid.ToString(), registry.Entries[0].guid);
+            Assert.AreEqual(1, registry.entries.Count);
+            Assert.AreEqual(guid.ToString(), registry.entries[0].guid);
         }
 
         [Test]
@@ -46,7 +46,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             CollectionAssert.AreEqual(new[] { Parse(MergedGuidText) }, GuidUtility.GetGuids(first));
             CollectionAssert.AreEqual(new[] { Parse(MergedGuidText) }, GuidUtility.GetGuids(second));
-            Assert.AreEqual(second, registry.Entries[0].target, "The file's order stays within a GUID.");
+            Assert.AreEqual(second, registry.entries[0].target, "The file's order stays within a GUID.");
         }
 
         [Test]
@@ -60,8 +60,8 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             GuidSceneRepair.RepairMerge(registry);
 
-            Assert.AreEqual(1, registry.Entries.Count);
-            Assert.AreEqual(go, registry.Entries[0].target);
+            Assert.AreEqual(1, registry.entries.Count);
+            Assert.AreEqual(go, registry.entries[0].target);
         }
 
         [Test]
@@ -80,7 +80,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             registry.entries.Reverse();
             Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry), "Sorting was counted as a repair.");
 
-            string[] guids = registry.Entries.Select(e => e.guid).ToArray();
+            string[] guids = registry.entries.Select(e => e.guid).ToArray();
             CollectionAssert.AreEqual(guids.OrderBy(g => g, System.StringComparer.Ordinal).ToArray(), guids);
         }
 
@@ -104,7 +104,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
 
-            Assert.AreEqual(1, GuidRegistryUtility.TryGetRegistry(scene).Entries.Count);
+            Assert.AreEqual(1, GuidRegistryUtility.TryGetRegistry(scene).entries.Count);
             Assert.IsFalse(scene.isDirty, "Merge repairs stay in memory.");
 
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));

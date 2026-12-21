@@ -94,13 +94,13 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>Appends an entry as a merge would, unsorted and unchecked.</summary>
-        protected static void AddRaw(GuidRegistry registry, GUID guid, Object target)
+        internal static void AddRaw(GuidRegistry registry, GUID guid, Object target)
         {
             registry.entries.Add(GuidRegistryUtility.CreateEntry(guid, target));
         }
 
         /// <summary>Adds an entry for <paramref name="guid" /> whose target is then destroyed.</summary>
-        protected static void AddOrphan(GuidRegistry registry, GUID guid)
+        internal static void AddOrphan(GuidRegistry registry, GUID guid)
         {
             GameObject doomed = CreateGameObject(registry.gameObject.scene, "Doomed");
             GuidRegistryUtility.AddEntry(registry, guid, doomed);
@@ -111,7 +111,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
             Assert.IsNotNull(registry, $"{scene.path} has no registry.");
-            return registry.Entries.Single(entry => entry.guid == guid.ToString());
+            return registry.entries.Single(entry => entry.guid == guid.ToString());
         }
 
         protected static GameObject FindRoot(Scene scene, string name)

@@ -13,6 +13,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>Replaces the dialog in tests: given the count, returns true to undo. Null shows the dialog.</summary>
         internal static Func<int, bool> Ask;
 
+        private static readonly EditorDeferred Deferred = new EditorDeferred(ShowPending);
+
         // Orphaned since the last warning, shown on the next update.
         private static int _pending;
 
@@ -33,31 +35,21 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            if (_pending == 0)
-            {
-                EditorApplication.update += ShowPending;
-            }
-
             _pending += count;
+            Deferred.Request();
         }
 
         /// <summary>Drops a warning that hasn't been shown yet.</summary>
         internal static void Discard()
         {
-            EditorApplication.update -= ShowPending;
+            Deferred.Cancel();
             _pending = 0;
         }
 
         private static void ShowPending()
         {
-            // The update that is running still calls a handler that Discard removed.
             int count = _pending;
-            Discard();
-            if (count == 0)
-            {
-                return;
-            }
-
+            _pending = 0;
             if (Ask?.Invoke(count) ?? ShowDialog(count))
             {
                 Undo.PerformUndo();

@@ -132,7 +132,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             // A callback kept from Play Mode would run on the next Edit Mode removal.
             GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(SceneManager.GetActiveScene());
-            GameObject cube = (GameObject)registry.Entries[0].target;
+            GameObject cube = (GameObject)registry.entries[0].target;
             GuidUtility.RemoveGuid(cube, GuidTestFixture.Parse(Get("guid")));
             bool callbackRanInEditMode = SessionState.GetBool(Key + "callbackRan", false) && !callbackRan;
             CleanUp();

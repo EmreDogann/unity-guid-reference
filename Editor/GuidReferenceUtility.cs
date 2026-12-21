@@ -164,21 +164,5 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             return cleared;
         }
-
-        /// <summary>The object a reference to <paramref name="type" /> resolves to for <paramref name="target" />.</summary>
-        internal static Object As(Object target, Type type)
-        {
-            if (!target)
-            {
-                return null;
-            }
-
-            if (type.IsInstanceOfType(target))
-            {
-                return target;
-            }
-
-            return target is GameObject go && type.IsInstanceOfType(go.transform) ? go.transform : null;
-        }
     }
 }

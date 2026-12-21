@@ -31,6 +31,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     internal static class GuidSceneRepair
     {
         private static readonly HashSet<string> PendingSaves = new HashSet<string>();
+        private static readonly EditorDeferred DeferredSave = new EditorDeferred(SavePendingRepairs);
 
         static GuidSceneRepair()
         {
@@ -41,28 +42,13 @@ namespace EmreeDev.UnityGuidReference.Editor
             GuidRegistry.EditorRepair = registry => ClearIfCopy(registry);
 
             // Scenes that were open before a domain reload or when the Editor started.
-            OnNextUpdate(() =>
+            EditorDeferred.Run(() =>
             {
                 for (int i = 0; i < SceneManager.sceneCount; i++)
                 {
                     RepairOpened(SceneManager.GetSceneAt(i));
                 }
             });
-        }
-
-        /// <summary>
-        ///     Runs <paramref name="action" /> once, on the next Editor update.
-        /// </summary>
-        private static void OnNextUpdate(EditorApplication.CallbackFunction action)
-        {
-            EditorApplication.CallbackFunction once = null;
-            once = () =>
-            {
-                EditorApplication.update -= once;
-                action();
-            };
-
-            EditorApplication.update += once;
         }
 
         /// <summary>
@@ -76,15 +62,11 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             EditorSceneManager.MarkSceneDirty(scene);
-            if (PendingSaves.Count == 0)
-            {
-                OnNextUpdate(SavePendingRepairs);
-            }
-
             PendingSaves.Add(scene.path);
+            DeferredSave.Request();
         }
 
-        internal static void SavePendingRepairs()
+        private static void SavePendingRepairs()
         {
             var paths = new List<string>(PendingSaves);
             PendingSaves.Clear();

@@ -18,9 +18,6 @@ namespace EmreeDev.UnityGuidReference.Editor
         private const string StyleSheetPath =
             "Packages/com.emreedev.unityguidreference/Editor/Styles/GuidTargetPicker.uss";
 
-        // Keep in sync with .guid-picker in the stylesheet.
-        private static readonly Vector2 Size = new Vector2(300, 380);
-
         private readonly Type _type;
         private readonly Object _current;
         private readonly Action<Object> _picked;
@@ -52,11 +49,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             internal bool IsScene;
             internal int Order;
             internal readonly List<Row> Children = new List<Row>();
-        }
-
-        public override Vector2 GetWindowSize()
-        {
-            return Size;
         }
 
         public override VisualElement CreateGUI()
@@ -213,9 +205,9 @@ namespace EmreeDev.UnityGuidReference.Editor
                     IsScene = true
                 };
                 var objectRows = new Dictionary<GameObject, Row>();
-                foreach (GuidRegistry.Entry entry in registry.Entries)
+                foreach (GuidRegistry.Entry entry in registry.entries)
                 {
-                    Object target = GuidReferenceUtility.As(entry.target, type);
+                    Object target = SceneObjects.As(entry.target, type);
                     if (!target || !seen.Add(target))
                     {
                         continue;

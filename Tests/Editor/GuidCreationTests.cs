@@ -60,7 +60,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID second = CreateGuid(go);
 
             Assert.AreEqual(first, second);
-            Assert.AreEqual(1, GuidRegistryUtility.TryGetRegistry(scene).Entries.Count);
+            Assert.AreEqual(1, GuidRegistryUtility.TryGetRegistry(scene).entries.Count);
             Undo.PerformUndo();
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(go), "The second Create GUID added an Undo step.");
         }
@@ -73,7 +73,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             GUID guid = CreateGuid(go.transform);
 
-            Assert.AreEqual(go, GuidRegistryUtility.TryGetRegistry(scene).Entries[0].target);
+            Assert.AreEqual(go, GuidRegistryUtility.TryGetRegistry(scene).entries[0].target);
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(go));
         }
 
@@ -86,7 +86,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID guid = CreateGuid(collider);
 
             Assert.AreEqual(GuidUtility.ComputeHash(collider, 0), guid);
-            Assert.AreEqual(collider, GuidRegistryUtility.TryGetRegistry(scene).Entries[0].target);
+            Assert.AreEqual(collider, GuidRegistryUtility.TryGetRegistry(scene).entries[0].target);
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(collider.gameObject));
         }
 
@@ -111,7 +111,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(copy));
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(copy.GetComponent<BoxCollider>()));
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(colliders[1]));
-            Assert.AreEqual(2, GuidRegistryUtility.TryGetRegistry(scene).Entries.Count);
+            Assert.AreEqual(2, GuidRegistryUtility.TryGetRegistry(scene).entries.Count);
             Assert.AreSame(go, GuidManager.ResolveGuid(guid));
             Assert.AreSame(collider, GuidManager.ResolveGuid(colliderGuid));
 
@@ -130,7 +130,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistryUtility.AddEntry(registry, GuidUtility.ComputeHash(go, 0), other);
 
             Assert.AreEqual(GuidUtility.ComputeHash(go, 1), CreateGuid(go));
-            Assert.AreEqual(2, registry.Entries.Count);
+            Assert.AreEqual(2, registry.entries.Count);
         }
 
         /// <summary>With salt 1, a live entry already holds the unsalted hash.</summary>
@@ -149,7 +149,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             AddOrphan(registry, hash);
 
             Assert.AreEqual(hash, CreateGuid(go));
-            Assert.AreEqual((int)salt + 1, registry.Entries.Count, "Create GUID added an entry.");
+            Assert.AreEqual((int)salt + 1, registry.entries.Count, "Create GUID added an entry.");
             Assert.AreEqual(go, GetEntry(scene, hash).target);
             Assert.AreEqual("Kept", GetEntry(scene, hash).label, "The label is written again for the new target.");
 
@@ -287,7 +287,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(GuidUtility.RegistryMessage, reason);
             Assert.IsFalse(GuidUtility.TryCreateGuid(registry.gameObject, out _, out reason));
             Assert.AreEqual(GuidUtility.RegistryMessage, reason);
-            Assert.AreEqual(0, registry.Entries.Count);
+            Assert.AreEqual(0, registry.entries.Count);
         }
 
         [Test]

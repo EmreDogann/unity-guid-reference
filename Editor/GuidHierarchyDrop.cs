@@ -27,6 +27,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         private static readonly List<Hidden> HiddenEntries = new List<Hidden>();
+        private static readonly EditorDeferred DeferredRestore = new EditorDeferred(Restore);
 
         static GuidHierarchyDrop()
         {
@@ -84,7 +85,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             if (HiddenEntries.Count > 0)
             {
                 // In case Unity publishes no change, as for a drop that doesn't move anything.
-                EditorApplication.update += Restore;
+                DeferredRestore.Request();
             }
         }
 
@@ -93,7 +94,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static void Restore()
         {
-            EditorApplication.update -= Restore;
+            DeferredRestore.Cancel();
             foreach (Hidden hidden in HiddenEntries)
             {
                 if (!hidden.Registry)

@@ -151,14 +151,14 @@ namespace EmreeDev.UnityGuidReference.Tests
             SceneManager.MoveGameObjectToScene(spawned, TestScene);
             GameObject kept = CreateRuntimeObject("Kept");
             Object.DontDestroyOnLoad(kept);
-            int entries = FindRegistry(TestScene).Entries.Count;
+            int entries = FindRegistry(TestScene).entries.Count;
 
             Assert.IsTrue(GuidManager.Register(KnownGuid, spawned));
             Assert.IsTrue(GuidManager.Register(OtherGuid, kept));
 
             Assert.AreSame(spawned, GuidManager.ResolveGuid(KnownGuid));
             Assert.AreSame(kept, GuidManager.ResolveGuid(OtherGuid));
-            Assert.AreEqual(entries, FindRegistry(TestScene).Entries.Count, "The scene's registry got an entry.");
+            Assert.AreEqual(entries, FindRegistry(TestScene).entries.Count, "The scene's registry got an entry.");
             Assert.IsNull(FindRegistry(kept.scene), "DontDestroyOnLoad got a registry.");
         }
 

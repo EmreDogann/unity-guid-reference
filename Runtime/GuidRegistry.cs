@@ -12,7 +12,7 @@ namespace EmreeDev.UnityGuidReference
     [ExecuteAlways]
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(int.MinValue)]
-    public sealed class GuidRegistry : MonoBehaviour
+    internal sealed class GuidRegistry : MonoBehaviour
 #if UNITY_EDITOR
         , ISerializationCallbackReceiver
 #endif
@@ -52,8 +52,6 @@ namespace EmreeDev.UnityGuidReference
             Deserialized = true;
         }
 #endif
-
-        internal IReadOnlyList<Entry> Entries => entries;
 
         /// <summary>
         ///     The GUIDs this registry resolves, built from <see cref="entries" /> when <see cref="GuidLookup" /> adds or

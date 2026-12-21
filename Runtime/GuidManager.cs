@@ -15,8 +15,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static Object ResolveGuid(GUID guid)
         {
-            GuidLookup.TryResolve(guid, out Object target);
-            return target;
+            return Resolve(guid, typeof(Object), null);
         }
 
         /// <summary>
@@ -29,7 +28,7 @@ namespace EmreeDev.UnityGuidReference
         /// </remarks>
         public static Object ResolveGuid(GUID guid, Action onUnregistered)
         {
-            return ResolveGuid<Object>(guid, onUnregistered);
+            return Resolve(guid, typeof(Object), onUnregistered);
         }
 
         /// <summary>
@@ -38,7 +37,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static T ResolveGuid<T>(GUID guid) where T : Object
         {
-            return GuidLookup.TryResolve(guid, out Object target) ? As<T>(target) : null;
+            return (T)Resolve(guid, typeof(T), null);
         }
 
         /// <summary>
@@ -52,18 +51,7 @@ namespace EmreeDev.UnityGuidReference
         /// </remarks>
         public static T ResolveGuid<T>(GUID guid, Action onUnregistered) where T : Object
         {
-            if (!GuidLookup.TryResolve(guid, out Object target))
-            {
-                return null;
-            }
-
-            T result = As<T>(target);
-            if (result is not null && onUnregistered != null)
-            {
-                GuidLookup.AddUnregisteredCallback(guid, target, onUnregistered);
-            }
-
-            return result;
+            return (T)Resolve(guid, typeof(T), onUnregistered);
         }
 
         /// <summary>
@@ -71,12 +59,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static Object ResolveGuid(GUID guid, Type type)
         {
-            if (type == null)
-            {
-                throw new ArgumentNullException(nameof(type));
-            }
-
-            return GuidLookup.TryResolve(guid, out Object target) ? As(target, type) : null;
+            return Resolve(guid, type, null);
         }
 
         /// <summary>
@@ -85,23 +68,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static Object ResolveGuid(GUID guid, Type type, Action onUnregistered)
         {
-            if (type == null)
-            {
-                throw new ArgumentNullException(nameof(type));
-            }
-
-            if (!GuidLookup.TryResolve(guid, out Object target))
-            {
-                return null;
-            }
-
-            Object result = As(target, type);
-            if (result is not null && onUnregistered != null)
-            {
-                GuidLookup.AddUnregisteredCallback(guid, target, onUnregistered);
-            }
-
-            return result;
+            return Resolve(guid, type, onUnregistered);
         }
 
         /// <summary>
@@ -222,24 +189,25 @@ namespace EmreeDev.UnityGuidReference
             return guidTarget;
         }
 
-        private static T As<T>(Object target) where T : Object
+        private static Object Resolve(GUID guid, Type type, Action onUnregistered)
         {
-            if (target is T result)
+            if (type == null)
             {
-                return result;
+                throw new ArgumentNullException(nameof(type));
             }
 
-            return target is GameObject go && go ? go.transform as T : null;
-        }
-
-        private static Object As(Object target, Type type)
-        {
-            if (type.IsInstanceOfType(target))
+            if (!GuidLookup.TryResolve(guid, out Object target))
             {
-                return target;
+                return null;
             }
 
-            return target is GameObject go && go && type.IsInstanceOfType(go.transform) ? go.transform : null;
+            Object result = SceneObjects.As(target, type);
+            if (result is not null && onUnregistered != null)
+            {
+                GuidLookup.AddUnregisteredCallback(guid, target, onUnregistered);
+            }
+
+            return result;
         }
     }
 }
