@@ -284,6 +284,19 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
+        public void Reference_LosesItsTarget_WhenTheLookupIsReset()
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene);
+            var reference = new GuidReference(CreateGuid(go));
+            Assert.AreSame(go, reference.GameObject);
+
+            GuidLookup.Reset();
+
+            Assert.IsNull(reference.GameObject);
+        }
+
+        [Test]
         public void Registry_SkipsOrphans()
         {
             Scene scene = CreateScene();

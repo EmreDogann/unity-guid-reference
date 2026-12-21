@@ -95,6 +95,58 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [UnityTest]
+        public IEnumerator ManyReferences_LeaveNothingInTheLookup()
+        {
+            GameObject spawned = CreateRuntimeObject("Spawned");
+            Assert.IsTrue(GuidManager.Register(SpawnGuid, spawned));
+            int watched = GuidLookup.WatchedCount;
+
+            for (int i = 0; i < 100; i++)
+            {
+                Assert.AreSame(spawned, new GuidReference(SpawnGuid).GameObject);
+            }
+
+            Assert.AreEqual(watched, GuidLookup.WatchedCount);
+            yield break;
+        }
+
+        [UnityTest]
+        public IEnumerator Getter_FollowsItsGuid_ToAnotherObject()
+        {
+            GameObject first = CreateRuntimeObject("First");
+            GameObject second = CreateRuntimeObject("Second");
+            GameObject third = CreateRuntimeObject("Third");
+            Assert.IsTrue(GuidManager.Register(SpawnGuid, first));
+            var reference = new GuidReference(SpawnGuid);
+            Assert.AreSame(first, reference.GameObject);
+
+            // Not read in between, so only the version tells the reference.
+            Assert.IsTrue(GuidManager.Unregister(SpawnGuid));
+            Assert.IsTrue(GuidManager.Register(SpawnGuid, second));
+            Assert.AreSame(second, reference.GameObject, "The first object is still alive, but lost the GUID.");
+
+            // A callback already sees the change it's called for.
+            GameObject seen = null;
+            GuidManager.ResolveGuid(SpawnGuid, () => seen = reference.GameObject);
+            Object.DestroyImmediate(second);
+            Assert.IsTrue(GuidManager.Register(SpawnGuid, third));
+            Assert.AreSame(third, seen);
+            yield break;
+        }
+
+        [UnityTest]
+        public IEnumerator UnresolvedReference_ResolvesOnceItsSceneLoads()
+        {
+            var reference = new GuidReference(PlainGuid);
+            Assert.IsNull(reference.GameObject);
+            Assert.IsNull(reference.GameObject);
+
+            yield return LoadTestScene();
+
+            Assert.AreSame(TestScene.GetRootGameObjects().Single(go => go.name == PlainName), reference.GameObject);
+        }
+
+        [UnityTest]
         public IEnumerator SettingTheGuid_ResolvesTheNewTarget()
         {
             GameObject first = CreateRuntimeObject("First");

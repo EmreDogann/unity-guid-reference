@@ -25,8 +25,11 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>Raised after anything that can change what a GUID resolves to.</summary>
         internal static event Action Changed;
 
-        /// <summary>Increases each time <see cref="Changed" /> is raised.</summary>
-        internal static int Version { get; private set; }
+        /// <summary>Increases with every change to what a GUID may resolve to, except a destroy. Never 0.</summary>
+        internal static int Version { get; private set; } = 1;
+
+        /// <summary>The number of GUIDs with <c>onUnregistered</c> callbacks, for tests.</summary>
+        internal static int WatchedCount => UnregisteredCallbacks.Count;
 
         /// <summary>The loaded scene registries. The first one that lists a GUID for a live object resolves it.</summary>
         internal static IReadOnlyList<GuidRegistry> Registries => RegistryList;
@@ -57,6 +60,7 @@ namespace EmreeDev.UnityGuidReference
             RegistryList.Clear();
             TransientIndex.Clear();
             UnregisteredCallbacks.Clear();
+            Version++;
 
             SceneManager.sceneUnloaded -= CleanupTransients;
             SceneManager.sceneUnloaded += CleanupTransients;
@@ -219,8 +223,8 @@ namespace EmreeDev.UnityGuidReference
             }
 
             TransientIndex.Set(guid, target);
-            FlushStaleWatcher(guid, target);
             RaiseChanged();
+            Notify(guid);
             return true;
         }
 
@@ -426,17 +430,15 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         internal static void AddUnregisteredCallback(GUID guid, Object target, Action callback)
         {
-            UnregisterWatcher watcher = FlushStaleWatcher(guid, target);
-            if (watcher == null)
+            // An older watcher can hold a target that was destroyed since, which sends no event.
+            Notify(guid);
+            if (!UnregisteredCallbacks.TryGetValue(guid, out UnregisterWatcher watcher))
             {
                 watcher = new UnregisterWatcher(target);
                 UnregisteredCallbacks.Add(guid, watcher);
             }
 
-            if (!watcher.Callbacks.Contains(callback))
-            {
-                watcher.Callbacks.Add(callback);
-            }
+            watcher.Callbacks.Add(callback);
         }
 
         internal static void RemoveUnregisteredCallback(GUID guid, Action callback)
@@ -507,28 +509,7 @@ namespace EmreeDev.UnityGuidReference
             }
         }
 
-        /// <summary>
-        ///     Like <see cref="Notify" />, when the caller knows <paramref name="guid" /> resolves to <paramref name="target" />.
-        /// </summary>
-        /// <returns>The GUID's watcher afterward, or null.</returns>
-        private static UnregisterWatcher FlushStaleWatcher(GUID guid, Object target)
-        {
-            if (!UnregisteredCallbacks.TryGetValue(guid, out UnregisterWatcher watcher) ||
-                ReferenceEquals(watcher.Target, target))
-            {
-                // Not stale, early out.
-                return watcher;
-            }
-
-            UnregisteredCallbacks.Remove(guid);
-            Invoke(watcher.Callbacks);
-
-            // A callback can add a watcher for the GUID, so we need to check again here.
-            UnregisteredCallbacks.TryGetValue(guid, out watcher);
-            return watcher;
-        }
-
-        private static void Invoke(List<Action> callbacks)
+        private static void Invoke(HashSet<Action> callbacks)
         {
             foreach (Action callback in callbacks)
             {
@@ -550,7 +531,7 @@ namespace EmreeDev.UnityGuidReference
         private sealed class UnregisterWatcher
         {
             public readonly Object Target;
-            public readonly List<Action> Callbacks = new List<Action>(1);
+            public readonly HashSet<Action> Callbacks = new HashSet<Action>();
 
             public UnregisterWatcher(Object target)
             {

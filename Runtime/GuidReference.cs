@@ -39,9 +39,9 @@ namespace EmreeDev.UnityGuidReference
         [NonSerialized]
         private Object _cached;
 
-        // One delegate per reference, so the lookup sees the same callback each time.
+        // GuidLookup.Version when _cached was looked up, or 0 if it wasn't.
         [NonSerialized]
-        private Action _onUnregistered;
+        private int _version;
 
         private protected GuidReferenceBase()
         {
@@ -70,18 +70,23 @@ namespace EmreeDev.UnityGuidReference
         internal abstract Type TargetType { get; }
 
         /// <summary>
-        ///     The cached target, resolved again when it's destroyed or its GUID stops resolving.
+        ///     The cached target, looked up again after any change in the lookup and while it's destroyed.
         /// </summary>
         private protected Object Resolve()
         {
             Parse();
-            if (_cached || _guid == default)
+            if (_guid == default)
             {
-                return _cached;
+                return null;
             }
 
-            _onUnregistered ??= () => _cached = null;
-            _cached = GuidManager.ResolveGuid(_guid, TargetType, _onUnregistered);
+            // Null means nothing was found; a destroyed target only compares equal to null.
+            if (_version != GuidLookup.Version || (_cached is not null && !_cached))
+            {
+                _cached = GuidManager.ResolveGuid(_guid, TargetType);
+                _version = GuidLookup.Version;
+            }
+
             return _cached;
         }
 
@@ -94,6 +99,7 @@ namespace EmreeDev.UnityGuidReference
 
             _parsedText = guid;
             _cached = null;
+            _version = 0;
             _guid = GUID.TryParse(guid, out GUID parsed) ? parsed : default;
         }
 
