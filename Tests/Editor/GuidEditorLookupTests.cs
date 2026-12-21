@@ -149,20 +149,25 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void UnrelatedUndo_DoesntRefreshTheRegistries()
+        public void UnrelatedUndo_DoesntRefreshTheRegistries([Values] bool afterReopening)
         {
             Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
+            GameObject go = CreateGameObject(scene, "Target");
             CreateGuid(go);
+            if (afterReopening)
+            {
+                go = FindRoot(SaveAndReopen(scene), "Target");
+            }
+
             Undo.IncrementCurrentGroup();
             Undo.RecordObject(go.transform, "Move");
             go.transform.position = Vector3.one;
 
-            int version = GuidRegistryUtility.Version;
+            int version = GuidLookup.Version;
             Undo.PerformUndo();
 
             Assert.AreEqual(Vector3.zero, go.transform.position, "The move was undone.");
-            Assert.AreEqual(version, GuidRegistryUtility.Version);
+            Assert.AreEqual(version, GuidLookup.Version);
         }
 
         [Test]

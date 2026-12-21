@@ -17,9 +17,12 @@ namespace EmreeDev.UnityGuidReference.Editor
         // Reused by FindRegistry.
         private static readonly List<GameObject> Roots = new List<GameObject>();
 
+        // Reused by Reconcile.
+        private static readonly GuidIndex Expected = new GuidIndex();
+
         static GuidRegistryUtility()
         {
-            Undo.undoRedoEvent += (in UndoRedoInfo _) => RefreshAfterUndo();
+            Undo.undoRedoEvent += (in UndoRedoInfo _) => Reconcile();
 
             // Clear any playmode state before going back into edit mode.
             EditorApplication.playModeStateChanged += state =>
@@ -38,11 +41,6 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Changes whenever a registry is created, or modified.
-        /// </summary>
-        internal static int Version { get; private set; }
-
-        /// <summary>
         ///     Whether scene registries can change: not playing, and not about to.
         /// </summary>
         internal static bool IsEditing => !Application.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode;
@@ -59,61 +57,52 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Records a change to <paramref name="registry" />, and refreshes its registrations in the lookup.
+        ///     Rebuilds the index of each loaded registry whose entries it no longer matches, as after an undo or a delete.
         /// </summary>
-        internal static void MarkChanged(GuidRegistry registry)
-        {
-            MarkChanged(new[] { registry });
-        }
-
-        /// <summary>
-        ///     Records a change to several registries, and refreshes them in the lookup together.
-        /// </summary>
-        private static void MarkChanged(IReadOnlyList<GuidRegistry> registries)
-        {
-            Version++;
-            foreach (GuidRegistry registry in registries)
-            {
-                registry.Deserialized = false;
-            }
-
-            GuidLookup.Refresh(registries);
-        }
-
-        /// <summary>
-        ///     Refreshes the registries an undo or redo wrote into, brought targets back to, or destroyed targets of.
-        /// </summary>
-        private static void RefreshAfterUndo()
+        /// <returns>The number of GUIDs that stopped resolving because their target was destroyed.</returns>
+        internal static int Reconcile()
         {
             if (!IsEditing)
             {
-                return;
+                return 0;
             }
 
+            int orphaned = 0;
             List<GuidRegistry> changed = null;
             foreach (GuidRegistry registry in GuidLookup.Registries)
             {
-                // Not short-circuited: the targets are rebound even if the registry was written.
-                if (registry.Deserialized | RebindRestoredTargets(registry) | IsIndexStale(registry))
+                RebindRestoredTargets(registry);
+                Expected.Build(registry.entries);
+                if (registry.Index.Matches(Expected))
                 {
-                    (changed ??= new List<GuidRegistry>()).Add(registry);
+                    continue;
+                }
+
+                (changed ??= new List<GuidRegistry>()).Add(registry);
+                foreach (KeyValuePair<GUID, Object> pair in registry.Index)
+                {
+                    if (!pair.Value && !Expected.Contains(pair.Key))
+                    {
+                        orphaned++;
+                    }
                 }
             }
 
+            Expected.Clear();
             if (changed != null)
             {
-                MarkChanged(changed);
+                GuidLookup.Refresh(changed);
             }
+
+            return orphaned;
         }
 
         /// <summary>
         ///     Points entries at the objects an undo restored. A restored script component is a new C# object with the
         ///     old entity ID, while the entry still holds the destroyed one.
         /// </summary>
-        /// <returns>True if any entry changed.</returns>
-        private static bool RebindRestoredTargets(GuidRegistry registry)
+        private static void RebindRestoredTargets(GuidRegistry registry)
         {
-            bool rebound = false;
             List<GuidRegistry.Entry> entries = registry.entries;
             for (int i = 0; i < entries.Count; i++)
             {
@@ -131,69 +120,8 @@ namespace EmreeDev.UnityGuidReference.Editor
                     // The saved data doesn't change: it already refers to this object.
                     entry.target = restored;
                     entries[i] = entry;
-                    rebound = true;
                 }
             }
-
-            return rebound;
-        }
-
-        /// <summary>
-        ///     Whether the registry's index lists a destroyed target or leaves out a live one.
-        /// </summary>
-        private static bool IsIndexStale(GuidRegistry registry)
-        {
-            foreach (KeyValuePair<GUID, Object> pair in registry.Index)
-            {
-                if (!pair.Value)
-                {
-                    return true;
-                }
-            }
-
-            foreach (GuidRegistry.Entry entry in registry.entries)
-            {
-                if (entry.target && GUID.TryParse(entry.guid, out GUID guid) && !registry.Index.Contains(guid))
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        /// <summary>
-        ///     Drops destroyed targets from the indexes of the loaded registries, so their GUIDs stop resolving. Their
-        ///     entries stay as orphans.
-        /// </summary>
-        /// <returns>The number of GUIDs dropped.</returns>
-        internal static int DropDestroyedTargets()
-        {
-            int dropped = 0;
-            List<GuidRegistry> changed = null;
-            foreach (GuidRegistry registry in GuidLookup.Registries)
-            {
-                int before = dropped;
-                foreach (KeyValuePair<GUID, Object> pair in registry.Index)
-                {
-                    if (!pair.Value)
-                    {
-                        dropped++;
-                    }
-                }
-
-                if (dropped > before)
-                {
-                    (changed ??= new List<GuidRegistry>()).Add(registry);
-                }
-            }
-
-            if (changed != null)
-            {
-                GuidLookup.Refresh(changed);
-            }
-
-            return dropped;
         }
 
         private static void OnChangesPublished(ref ObjectChangeEventStream stream)
@@ -231,7 +159,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             if (destroyed)
             {
-                GuidDeleteWarning.Warn(DropDestroyedTargets());
+                GuidDeleteWarning.Warn(Reconcile());
             }
         }
 
@@ -299,7 +227,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             if (changed.Count > 0)
             {
                 Undo.FlushUndoRecordObjects();
-                MarkChanged(changed);
+                GuidLookup.Refresh(changed);
             }
         }
 
@@ -360,8 +288,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             SceneManager.MoveGameObjectToScene(go, scene);
             registry = go.AddComponent<GuidRegistry>();
             registry.sceneGuid = AssetDatabase.AssetPathToGUID(scene.path);
-            MarkChanged(registry);
-
             Undo.RegisterCreatedObjectUndo(go, "Create GUID Registry");
             return registry;
         }
@@ -449,7 +375,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static void Changed(GuidRegistry registry)
         {
             Undo.FlushUndoRecordObjects();
-            MarkChanged(registry);
+            GuidLookup.Refresh(registry);
         }
 
         /// <summary>

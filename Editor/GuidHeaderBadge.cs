@@ -17,7 +17,6 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         // Why each component can't have a GUID, or null; finding out reads its GlobalObjectId, which is slow.
         private static readonly Dictionary<EntityId, string> Refusals = new Dictionary<EntityId, string>();
-        private static int _cacheVersion = -1;
         private static Texture _linkedIcon;
         private static Texture _unlinkedIcon;
 
@@ -25,8 +24,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             EditorHeaderItemUtility.Register(Draw);
 
-            // Undo and redo change GuidRegistryUtility.Version, which TryGetState checks.
+            GuidLookup.Changed += Refusals.Clear;
             EditorApplication.hierarchyChanged += Refusals.Clear;
+            EditorApplication.playModeStateChanged += _ => Refusals.Clear();
             EditorSceneManager.sceneSaved += _ => Refusals.Clear();
         }
 
@@ -64,12 +64,6 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static bool TryGetState(Object[] targets, out bool allHaveGuid, out string refusal)
         {
-            if (_cacheVersion != GuidRegistryUtility.Version)
-            {
-                Refusals.Clear();
-                _cacheVersion = GuidRegistryUtility.Version;
-            }
-
             allHaveGuid = true;
             refusal = null;
             foreach (Object target in targets)

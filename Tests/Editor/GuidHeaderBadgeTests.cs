@@ -1,9 +1,12 @@
+using System.Collections;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using UnityEngine.UIElements;
 using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
@@ -35,6 +38,42 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Undo.PerformUndo();
             Assert.IsTrue(HasGuid(collider, out _));
+        }
+
+        /// <summary>The popup rebuilds on the next update, after the test runner's own, so each step waits two frames.</summary>
+        [UnityTest]
+        public IEnumerator Popup_FollowsCreateRemoveAndUndo()
+        {
+            Scene scene = CreateScene();
+            BoxCollider collider = CreateGameObject(scene).AddComponent<BoxCollider>();
+            var popup = new GuidBadgePopup(new Object[] { collider });
+            VisualElement root = popup.CreateGUI();
+            string Shown() => root.Q<Label>(className: "guid-popup__guid")?.text;
+            popup.OnOpen();
+            try
+            {
+                Assert.IsNull(Shown());
+
+                GUID guid = CreateGuid(collider);
+                yield return null;
+                yield return null;
+                Assert.AreEqual(guid.ToString(), Shown());
+
+                Undo.IncrementCurrentGroup();
+                GuidUtility.RemoveGuid(collider, guid);
+                yield return null;
+                yield return null;
+                Assert.IsNull(Shown(), "The popup still lists the removed GUID.");
+
+                Undo.PerformUndo();
+                yield return null;
+                yield return null;
+                Assert.AreEqual(guid.ToString(), Shown(), "The popup didn't follow the undo.");
+            }
+            finally
+            {
+                popup.OnClose();
+            }
         }
 
         [Test]

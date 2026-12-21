@@ -13,9 +13,6 @@ namespace EmreeDev.UnityGuidReference
     [DisallowMultipleComponent]
     [DefaultExecutionOrder(int.MinValue)]
     internal sealed class GuidRegistry : MonoBehaviour
-#if UNITY_EDITOR
-        , ISerializationCallbackReceiver
-#endif
     {
         /// <summary>The name of the hidden root GameObject that holds a scene's registry.</summary>
         internal const string ObjectName = "GuidRegistry";
@@ -35,22 +32,6 @@ namespace EmreeDev.UnityGuidReference
         ///     Used in Play Mode to clear a copied scene's registry as the scene loads, before the lookup adds it.
         /// </summary>
         internal static Action<GuidRegistry> EditorRepair;
-
-        /// <summary>
-        ///     Set when Unity writes serialized data into the registry, as Undo and redo do, so the Editor can refresh
-        ///     its registrations afterward.
-        /// </summary>
-        [NonSerialized]
-        internal bool Deserialized;
-
-        void ISerializationCallbackReceiver.OnBeforeSerialize()
-        {
-        }
-
-        void ISerializationCallbackReceiver.OnAfterDeserialize()
-        {
-            Deserialized = true;
-        }
 #endif
 
         /// <summary>

@@ -92,6 +92,26 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.IsEmpty(DeleteWarnings);
         }
 
+        /// <summary>The undo event refreshes the registries before the change event counts, so only the delete warns.</summary>
+        [UnityTest]
+        public IEnumerator RedoOfADelete_DoesntWarn()
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene, "Target");
+            GUID guid = CreateGuid(go);
+
+            Delete(go);
+            yield return WaitForWarning();
+            Undo.PerformUndo();
+            yield return WaitForWarning();
+            Assert.IsTrue(GuidManager.ResolveGuid(guid), "The undo didn't bring the target back.");
+            Undo.PerformRedo();
+            yield return WaitForWarning();
+
+            CollectionAssert.AreEqual(new[] { 1 }, DeleteWarnings);
+            Assert.IsFalse(GuidManager.IsRegistered(guid));
+        }
+
         [UnityTest]
         public IEnumerator UndoButton_BringsTheTargetBack()
         {

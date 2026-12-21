@@ -19,11 +19,13 @@ namespace EmreeDev.UnityGuidReference.Editor
         private const string PopupWrapperClass = "unity-popup-window-root";
 
         private readonly Object[] _targets;
+        private readonly EditorDeferred _rebuild;
         private VisualElement _root;
 
         internal GuidBadgePopup(Object[] targets)
         {
             _targets = targets;
+            _rebuild = new EditorDeferred(Rebuild);
         }
 
         public override VisualElement CreateGUI()
@@ -44,17 +46,13 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         public override void OnOpen()
         {
-            Undo.undoRedoEvent += OnUndoRedo;
+            GuidLookup.Changed += _rebuild.Request;
         }
 
         public override void OnClose()
         {
-            Undo.undoRedoEvent -= OnUndoRedo;
-        }
-
-        private void OnUndoRedo(in UndoRedoInfo info)
-        {
-            Rebuild();
+            GuidLookup.Changed -= _rebuild.Request;
+            _rebuild.Cancel();
         }
 
         /// <summary>
@@ -246,8 +244,6 @@ namespace EmreeDev.UnityGuidReference.Editor
                     GuidUtility.RemoveAllGuids(target);
                 }
             }
-
-            Rebuild();
         }
 
         private VisualElement CreateRow(Object target, GUID guid, bool isMain, bool showTag)
@@ -291,7 +287,6 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
 
                 GuidUtility.RemoveGuid(target, guid);
-                Rebuild();
             };
             remove.RegisterCallback<MouseLeaveEvent>(_ =>
             {
@@ -319,11 +314,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             text.AddToClassList("guid-popup__placeholder");
             row.Add(text);
 
-            var add = new Button(() =>
-            {
-                create?.Invoke();
-                Rebuild();
-            }) { tooltip = tooltip };
+            var add = new Button(create) { tooltip = tooltip };
             add.AddToClassList("guid-popup__icon-button");
             add.AddToClassList("guid-popup__add");
             add.Add(CreateIcon(EditorGUIUtility.IconContent("Toolbar Plus").image));

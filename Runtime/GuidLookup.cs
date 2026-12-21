@@ -25,6 +25,9 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>Raised after anything that can change what a GUID resolves to.</summary>
         internal static event Action Changed;
 
+        /// <summary>Increases each time <see cref="Changed" /> is raised.</summary>
+        internal static int Version { get; private set; }
+
         /// <summary>Read-only list of currently loaded scene registries, in the order they were added.</summary>
         internal static IReadOnlyList<GuidRegistry> Registries => RegistryList;
 
@@ -194,7 +197,7 @@ namespace EmreeDev.UnityGuidReference
 
             TransientIndex.Set(guid, target);
             FlushStaleWatcher(guid, target);
-            Changed?.Invoke();
+            RaiseChanged();
             return true;
         }
 
@@ -222,7 +225,7 @@ namespace EmreeDev.UnityGuidReference
                 return false;
             }
 
-            Changed?.Invoke();
+            RaiseChanged();
             Notify(guid);
             return true;
         }
@@ -427,26 +430,10 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         private static void CleanupTransients(Scene unloaded)
         {
-            List<GUID> destroyed = null;
-            foreach (KeyValuePair<GUID, Object> pair in TransientIndex)
+            if (TransientIndex.RemoveDestroyed() > 0)
             {
-                if (!pair.Value)
-                {
-                    (destroyed ??= new List<GUID>()).Add(pair.Key);
-                }
+                NotifyChanged();
             }
-
-            if (destroyed == null)
-            {
-                return;
-            }
-
-            foreach (GUID guid in destroyed)
-            {
-                TransientIndex.Remove(guid);
-            }
-
-            NotifyChanged();
         }
 
         /// <summary>
@@ -507,12 +494,18 @@ namespace EmreeDev.UnityGuidReference
             }
         }
 
+        private static void RaiseChanged()
+        {
+            Version++;
+            Changed?.Invoke();
+        }
+
         /// <summary>
         ///     Triggers the callbacks of every watched GUID that no longer resolves to its object.
         /// </summary>
         private static void NotifyChanged()
         {
-            Changed?.Invoke();
+            RaiseChanged();
             if (UnregisteredCallbacks.Count == 0)
             {
                 return;

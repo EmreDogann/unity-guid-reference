@@ -119,7 +119,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             // Only for a repair that changed entries, and after it, so what reads registries sees the repaired ones.
             if (changed)
             {
-                GuidRegistryUtility.MarkChanged(registry);
+                GuidLookup.Refresh(registry);
             }
 
             return copy;

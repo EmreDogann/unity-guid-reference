@@ -104,6 +104,55 @@ namespace EmreeDev.UnityGuidReference
             return true;
         }
 
+        /// <summary>
+        ///     Removes the GUIDs whose target is destroyed.
+        /// </summary>
+        /// <returns>The number of GUIDs removed.</returns>
+        internal int RemoveDestroyed()
+        {
+            List<GUID> destroyed = null;
+            foreach (KeyValuePair<GUID, Object> pair in targets)
+            {
+                if (!pair.Value)
+                {
+                    (destroyed ??= new List<GUID>()).Add(pair.Key);
+                }
+            }
+
+            if (destroyed == null)
+            {
+                return 0;
+            }
+
+            foreach (GUID guid in destroyed)
+            {
+                Remove(guid);
+            }
+
+            return destroyed.Count;
+        }
+
+        /// <summary>
+        ///     Whether both indexes hold the same GUIDs for the same C# objects.
+        /// </summary>
+        internal bool Matches(GuidIndex other)
+        {
+            if (targets.Count != other.targets.Count)
+            {
+                return false;
+            }
+
+            foreach (KeyValuePair<GUID, Object> pair in targets)
+            {
+                if (!other.targets.TryGetValue(pair.Key, out Object target) || !ReferenceEquals(target, pair.Value))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
         internal void Clear()
         {
             targets.Clear();
