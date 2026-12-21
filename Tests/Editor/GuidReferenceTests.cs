@@ -66,6 +66,22 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsEmpty(GuidReferenceUtility.GetCachedName(property));
         }
 
+        /// <summary>The object's lowest GUID resolves to another scene's object, so it isn't its main one.</summary>
+        [Test]
+        public void MainGuid_IsTheSameInTheEditorAndInCode_WhenTheLowestResolvesElsewhere()
+        {
+            AddMergedGuid(_owner, _holder.gameObject);
+            AddMergedGuid(_targets, _cube);
+            GUID main = CreateGuid(_cube);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.TryGetRegistry(_targets),
+                Parse("ffffffffffffffffffffffffffffffff"), _cube);
+
+            Assert.IsTrue(GuidUtility.TryGetMainGuid(_cube, out GUID inEditor));
+            Assert.AreEqual(main, inEditor);
+            Assert.AreEqual(main, new GuidReference(_cube).Guid);
+            Assert.AreEqual(main, new GuidReference<Transform>(_cube.transform).Guid);
+        }
+
         [Test]
         public void Assign_ObjectWithoutGuid_StoresNothing_UntilCreateGuid_ThenUndoesInOneStep()
         {
@@ -232,6 +248,19 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreSame(_cube.transform,
                 GuidTargetPicker.BuildRows(typeof(Transform)).Single(r => r.IsScene).Children.Single().Children.Single().Target,
                 "A Transform field offers the GameObject's GUID.");
+        }
+
+        [Test]
+        public void Picker_LeavesOutAnObjectWhoseGuidResolvesElsewhere()
+        {
+            AddMergedGuid(_owner, _holder.gameObject);
+            AddMergedGuid(_targets, _cube);
+
+            List<GuidTargetPicker.Row> rows = GuidTargetPicker.BuildRows(typeof(GameObject));
+
+            GuidTargetPicker.Row scene = rows.Single(r => r.IsScene);
+            Assert.AreEqual("Owner", scene.Label);
+            Assert.AreSame(_holder.gameObject, scene.Children.Single().Target);
         }
 
         [Test]

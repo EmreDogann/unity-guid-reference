@@ -5,6 +5,8 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using UnityEngine.UIElements;
+using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
@@ -112,6 +114,38 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.AreSame(inFirst, GuidManager.ResolveGuid(SharedGuid));
             LogAssert.NoUnexpectedReceived();
+        }
+
+        /// <summary>An entry whose GUID resolves to another object gives its own object no GUID, wherever the Editor asks.</summary>
+        [Test]
+        public void SameGuidInTwoScenes_TheSecondObjectHasNoGuid_UntilOneIsCreated()
+        {
+            Scene first = CreateScene("First");
+            Scene second = CreateScene("Second", true);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(first), SharedGuid,
+                CreateGameObject(first, "InFirst"));
+            var holder = CreateGameObject(first, "Holder").AddComponent<GuidReferenceHolder>();
+            GameObject inSecond = CreateGameObject(second, "InSecond");
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid, inSecond);
+
+            Assert.IsFalse(GuidUtility.HasGuid(inSecond));
+            CollectionAssert.IsEmpty(GuidManager.GetGuids(inSecond));
+            Assert.IsTrue(GuidHeaderBadge.TryGetState(new Object[] { inSecond.transform }, out bool hasGuid, out string refusal));
+            Assert.IsFalse(hasGuid, "The badge shows a GUID.");
+            Assert.IsNull(refusal);
+            VisualElement popup = new GuidBadgePopup(new Object[] { inSecond.transform }).CreateGUI();
+            Assert.IsNull(popup.Q<Label>(className: "guid-popup__guid"), "The popup lists the GUID.");
+            Assert.AreEqual("No GUID", popup.Q<Label>(className: "guid-popup__placeholder").text);
+
+            SerializedProperty property = new SerializedObject(holder).FindProperty(nameof(GuidReferenceHolder.gameObjectRef));
+            Assert.IsFalse(GuidReferenceUtility.TryAssign(property, inSecond, out _, out bool needsGuid));
+            Assert.IsTrue(needsGuid, "The field doesn't ask to create a GUID.");
+
+            Assert.IsFalse(GuidUtility.RemoveGuid(inSecond, SharedGuid));
+            GUID created = CreateGuid(inSecond);
+            Assert.AreNotEqual(SharedGuid, created);
+            Assert.AreSame(inSecond, GuidManager.ResolveGuid(created));
+            Assert.AreEqual(inSecond, GetEntry(second, SharedGuid).target, "The entry that doesn't resolve was removed.");
         }
 
         [Test]

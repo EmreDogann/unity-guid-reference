@@ -195,50 +195,52 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             var rows = new List<Row> { new Row { Label = "None", Pickable = true, Order = -1 } };
             var seen = new HashSet<Object>();
-            foreach (GuidRegistry registry in GuidLookup.Registries)
+            var sceneRows = new Dictionary<Scene, Row>();
+            var objectRows = new Dictionary<GameObject, Row>();
+            foreach (Object resolved in GuidLookup.GetTargets())
             {
-                Scene scene = registry.gameObject.scene;
-                var sceneRow = new Row
+                Object target = SceneObjects.As(resolved, type);
+                if (!target || !seen.Add(target))
                 {
-                    Label = string.IsNullOrEmpty(scene.name) ? "Untitled" : scene.name,
-                    Icon = EditorGUIUtility.IconContent("SceneAsset Icon").image,
-                    IsScene = true
-                };
-                var objectRows = new Dictionary<GameObject, Row>();
-                foreach (GuidRegistry.Entry entry in registry.entries)
-                {
-                    Object target = SceneObjects.As(entry.target, type);
-                    if (!target || !seen.Add(target))
-                    {
-                        continue;
-                    }
-
-                    GameObject go = target as GameObject ?? ((Component)target).gameObject;
-                    Row objectRow = GetObjectRow(go, sceneRow, objectRows);
-
-                    // A Transform stands for its GameObject.
-                    if (target is GameObject or Transform)
-                    {
-                        objectRow.Target = target;
-                        objectRow.Pickable = true;
-                        continue;
-                    }
-
-                    objectRow.Children.Add(new Row
-                    {
-                        Label = ObjectNames.GetInspectorTitle(target),
-                        Icon = AssetPreview.GetMiniThumbnail(target),
-                        Target = target,
-                        Pickable = true,
-                        Order = Array.IndexOf(go.GetComponents<Component>(), target) - go.GetComponents<Component>().Length
-                    });
+                    continue;
                 }
 
-                if (sceneRow.Children.Count > 0)
+                GameObject go = target as GameObject ?? ((Component)target).gameObject;
+                if (!sceneRows.TryGetValue(go.scene, out Row sceneRow))
                 {
-                    Sort(sceneRow.Children);
+                    sceneRow = new Row
+                    {
+                        Label = string.IsNullOrEmpty(go.scene.name) ? "Untitled" : go.scene.name,
+                        Icon = EditorGUIUtility.IconContent("SceneAsset Icon").image,
+                        IsScene = true
+                    };
+                    sceneRows.Add(go.scene, sceneRow);
                     rows.Add(sceneRow);
                 }
+
+                Row objectRow = GetObjectRow(go, sceneRow, objectRows);
+
+                // A Transform stands for its GameObject.
+                if (target is GameObject or Transform)
+                {
+                    objectRow.Target = target;
+                    objectRow.Pickable = true;
+                    continue;
+                }
+
+                objectRow.Children.Add(new Row
+                {
+                    Label = ObjectNames.GetInspectorTitle(target),
+                    Icon = AssetPreview.GetMiniThumbnail(target),
+                    Target = target,
+                    Pickable = true,
+                    Order = Array.IndexOf(go.GetComponents<Component>(), target) - go.GetComponents<Component>().Length
+                });
+            }
+
+            foreach (Row sceneRow in sceneRows.Values)
+            {
+                Sort(sceneRow.Children);
             }
 
             return rows;

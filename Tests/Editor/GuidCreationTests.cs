@@ -192,6 +192,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             // A merge can leave the entries unsorted until the scene's repair runs.
             AddRaw(registry, high, go);
             AddRaw(registry, low, go);
+            GuidLookup.Refresh(registry);
 
             Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
             Assert.AreEqual(low, main);

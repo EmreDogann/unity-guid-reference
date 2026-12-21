@@ -109,20 +109,22 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
+            if (TryGetMainGuid(target, out guid))
+            {
+                return true;
+            }
+
             using (new UndoGroup("Create GUID"))
             {
                 GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(go.scene);
-                if (!TryGetMainGuid(target, registry, out guid))
+                guid = ComputeFreeHash(target, registry, out bool orphaned);
+                if (orphaned)
                 {
-                    guid = ComputeFreeHash(target, registry, out bool orphaned);
-                    if (orphaned)
-                    {
-                        GuidRegistryUtility.Reclaim(registry, guid, target);
-                    }
-                    else
-                    {
-                        GuidRegistryUtility.AddEntry(registry, guid, target);
-                    }
+                    GuidRegistryUtility.Reclaim(registry, guid, target);
+                }
+                else
+                {
+                    GuidRegistryUtility.AddEntry(registry, guid, target);
                 }
             }
 
@@ -130,48 +132,19 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The object's main GUID (it's lowest), the one new references use.
+        ///     The object's main GUID (its lowest), the one new references use.
         /// </summary>
         internal static bool TryGetMainGuid(Object obj, out GUID guid)
         {
-            if (!TryGetRegistry(obj, out Object target, out GuidRegistry registry))
-            {
-                guid = default;
-                return false;
-            }
-
-            return TryGetMainGuid(target, registry, out guid);
+            return GuidLookup.TryGetMainGuid(obj, out guid);
         }
 
         /// <summary>
-        ///     The main GUID of <paramref name="target" />.
-        /// </summary>
-        private static bool TryGetMainGuid(Object target, GuidRegistry registry, out GUID guid)
-        {
-            guid = default;
-
-            // Entries are sorted, but a merge can leave them out of order until the scene's repair.
-            string lowest = null;
-            foreach (GuidRegistry.Entry entry in registry.entries)
-            {
-                if (entry.target == target && GUID.TryParse(entry.guid, out _) &&
-                    (lowest == null || string.CompareOrdinal(entry.guid, lowest) < 0))
-                {
-                    lowest = entry.guid;
-                }
-            }
-
-            return lowest != null && GUID.TryParse(lowest, out guid);
-        }
-
-        /// <summary>
-        ///     The object's GUIDs, in registry order (ascending).
+        ///     The GUIDs that resolve to the object. An entry whose GUID another object holds first doesn't count.
         /// </summary>
         internal static List<GUID> GetGuids(Object obj)
         {
-            return TryGetRegistry(obj, out Object target, out GuidRegistry registry)
-                ? GetGuids(target, registry)
-                : new List<GUID>();
+            return GuidLookup.GetGuids(obj) ?? new List<GUID>();
         }
 
         /// <summary>
@@ -179,47 +152,25 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static bool HasGuid(Object obj)
         {
-            if (!TryGetRegistry(obj, out Object target, out GuidRegistry registry))
-            {
-                return false;
-            }
-
-            List<GuidRegistry.Entry> entries = registry.entries;
-            for (int i = 0; i < entries.Count; i++)
-            {
-                if (entries[i].target == target)
-                {
-                    return true;
-                }
-            }
-
-            return false;
-        }
-
-        private static List<GUID> GetGuids(Object target, GuidRegistry registry)
-        {
-            var guids = new List<GUID>();
-            foreach (GuidRegistry.Entry entry in registry.entries)
-            {
-                if (entry.target == target && GUID.TryParse(entry.guid, out GUID guid))
-                {
-                    guids.Add(guid);
-                }
-            }
-
-            return guids;
+            return GuidLookup.HasGuid(obj);
         }
 
         /// <summary>
         ///     Removes one of the object's GUIDs from its scene's registry.
         /// </summary>
         /// <returns>
-        ///     False if the object doesn't have that GUID, so a GUID of another object is never removed.
+        ///     False if that registry doesn't hold the GUID for the object, so a GUID of another object is never removed.
         /// </returns>
         internal static bool RemoveGuid(Object obj, GUID guid)
         {
-            return TryGetRegistry(obj, out Object target, out GuidRegistry registry) &&
-                   GetGuids(target, registry).Contains(guid) &&
+            if (!SceneObjects.GetGuidTarget(obj, out Object target, out GameObject go) || !GuidLookup.ResolvesTo(guid, target))
+            {
+                return false;
+            }
+
+            // The GUID can resolve through another scene's registry while this one lists it for another object.
+            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(go.scene);
+            return registry && registry.Index.TryResolve(guid, out Object listed) && listed == target &&
                    GuidRegistryUtility.RemoveEntry(registry, guid);
         }
 
@@ -231,12 +182,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </returns>
         internal static int RemoveAllGuids(Object obj)
         {
-            if (!TryGetRegistry(obj, out Object target, out GuidRegistry registry))
-            {
-                return 0;
-            }
-
-            List<GUID> guids = GetGuids(target, registry);
+            List<GUID> guids = GetGuids(obj);
             if (guids.Count == 0)
             {
                 return 0;
@@ -247,7 +193,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 foreach (GUID guid in guids)
                 {
-                    if (GuidRegistryUtility.RemoveEntry(registry, guid))
+                    if (RemoveGuid(obj, guid))
                     {
                         removed++;
                     }
@@ -303,17 +249,6 @@ namespace EmreeDev.UnityGuidReference.Editor
                     return guid;
                 }
             }
-        }
-
-        /// <summary>
-        ///     Whether <paramref name="obj" /> is a GUID target whose scene has a registry.
-        /// </summary>
-        private static bool TryGetRegistry(Object obj, out Object target, out GuidRegistry registry)
-        {
-            registry = SceneObjects.GetGuidTarget(obj, out target, out GameObject go)
-                ? GuidRegistryUtility.TryGetRegistry(go.scene)
-                : null;
-            return registry;
         }
     }
 }

@@ -275,19 +275,20 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Whether <paramref name="guid" /> resolves to <paramref name="target" />.
+        ///     Whether <paramref name="guid" /> resolves to <paramref name="target" />. Compared with ==, because an
+        ///     object that Undo restored can have two C# instances.
         /// </summary>
-        private static bool ResolvesTo(GUID guid, Object target)
+        internal static bool ResolvesTo(GUID guid, Object target)
         {
-            return TryResolve(guid, out Object resolved) && ReferenceEquals(resolved, target);
+            return TryResolve(guid, out Object resolved) && resolved == target;
         }
 
         /// <summary>
-        ///     The GUIDs that resolve to <paramref name="target" />, or null.
+        ///     The GUIDs that resolve to <paramref name="obj" />, or null. A Transform stands for its GameObject.
         /// </summary>
-        internal static List<GUID> GetGuids(Object target)
+        internal static List<GUID> GetGuids(Object obj)
         {
-            if (!target)
+            if (!SceneObjects.GetGuidTarget(obj, out Object target, out _))
             {
                 return null;
             }
@@ -312,6 +313,90 @@ namespace EmreeDev.UnityGuidReference
             }
 
             return found;
+        }
+
+        /// <summary>
+        ///     Whether any GUID resolves to <paramref name="obj" />, without allocating.
+        /// </summary>
+        internal static bool HasGuid(Object obj)
+        {
+            if (!SceneObjects.GetGuidTarget(obj, out Object target, out _))
+            {
+                return false;
+            }
+
+            EntityId id = target.GetEntityId();
+            if (TransientIndex.GetGuids(id) != null)
+            {
+                return true;
+            }
+
+            foreach (GuidRegistry registry in RegistryList)
+            {
+                if (registry.Index.GetGuids(id) is not { } listed)
+                {
+                    continue;
+                }
+
+                foreach (GUID guid in listed)
+                {
+                    if (ResolvesTo(guid, target))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        ///     The main GUID of <paramref name="obj" />, the one new references use: the lowest that resolves to it,
+        ///     compared as hex text.
+        /// </summary>
+        internal static bool TryGetMainGuid(Object obj, out GUID main)
+        {
+            main = default;
+            if (GetGuids(obj) is not { } guids)
+            {
+                return false;
+            }
+
+            main = guids[0];
+            for (int i = 1; i < guids.Count; i++)
+            {
+                if (string.CompareOrdinal(guids[i].ToString(), main.ToString()) < 0)
+                {
+                    main = guids[i];
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>
+        ///     Every object a GUID resolves to, once per GUID, in the order their registries were added.
+        /// </summary>
+        internal static IEnumerable<Object> GetTargets()
+        {
+            foreach (GuidRegistry registry in RegistryList)
+            {
+                foreach (KeyValuePair<GUID, Object> pair in registry.Index)
+                {
+                    if (pair.Value && ResolvesTo(pair.Key, pair.Value))
+                    {
+                        yield return pair.Value;
+                    }
+                }
+            }
+
+            foreach (KeyValuePair<GUID, Object> pair in TransientIndex)
+            {
+                if (pair.Value)
+                {
+                    yield return pair.Value;
+                }
+            }
         }
 
         /// <summary>
@@ -448,7 +533,7 @@ namespace EmreeDev.UnityGuidReference
         {
             // Checked here, since an earlier callback can change the lookup.
             if (UnregisteredCallbacks.TryGetValue(guid, out UnregisterWatcher watcher) &&
-                !ResolvesTo(guid, watcher.Target))
+                !(TryResolve(guid, out Object resolved) && ReferenceEquals(resolved, watcher.Target)))
             {
                 UnregisteredCallbacks.Remove(guid);
                 Invoke(watcher.Callbacks);

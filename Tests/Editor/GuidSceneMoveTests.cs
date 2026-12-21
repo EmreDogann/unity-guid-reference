@@ -173,6 +173,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(freed, GetEntry(second, freedGuid).target);
             Assert.AreEqual(holder, GetEntry(second, blockedGuid).target);
             Assert.AreEqual(blocked, GetEntry(first, blockedGuid).target, "The blocked GUID didn't stay behind.");
+
+            Assert.AreSame(blocked, GuidManager.ResolveGuid(blockedGuid));
+            Assert.IsFalse(GuidUtility.RemoveGuid(blocked, blockedGuid));
+            Assert.AreEqual(holder, GetEntry(second, blockedGuid).target, "Removing the moved object's GUID removed the holder's.");
         }
     }
 }

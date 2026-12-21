@@ -14,7 +14,9 @@ namespace EmreeDev.UnityGuidReference.Editor
     internal static class GuidHeaderBadge
     {
         private static readonly GUIContent Content = new GUIContent();
-        private static readonly Dictionary<EntityId, State> Cache = new Dictionary<EntityId, State>();
+
+        // Why each component can't have a GUID, or null; finding out reads its GlobalObjectId, which is slow.
+        private static readonly Dictionary<EntityId, string> Refusals = new Dictionary<EntityId, string>();
         private static int _cacheVersion = -1;
         private static Texture _linkedIcon;
         private static Texture _unlinkedIcon;
@@ -24,9 +26,8 @@ namespace EmreeDev.UnityGuidReference.Editor
             EditorHeaderItemUtility.Register(Draw);
 
             // Undo and redo change GuidRegistryUtility.Version, which TryGetState checks.
-            EditorApplication.hierarchyChanged += Cache.Clear;
-            ObjectChangeEvents.changesPublished += (ref ObjectChangeEventStream _) => Cache.Clear();
-            EditorSceneManager.sceneSaved += _ => Cache.Clear();
+            EditorApplication.hierarchyChanged += Refusals.Clear;
+            EditorSceneManager.sceneSaved += _ => Refusals.Clear();
         }
 
         private static bool Draw(Rect rect, Object[] targets)
@@ -65,7 +66,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             if (_cacheVersion != GuidRegistryUtility.Version)
             {
-                Cache.Clear();
+                Refusals.Clear();
                 _cacheVersion = GuidRegistryUtility.Version;
             }
 
@@ -73,51 +74,31 @@ namespace EmreeDev.UnityGuidReference.Editor
             refusal = null;
             foreach (Object target in targets)
             {
-                if (target is not Component component || !component)
+                if (target is not Component component || !GuidUtility.IsEligible(component, out _))
                 {
                     return false;
                 }
 
-                State state = GetState(component);
-                if (!state.Eligible)
-                {
-                    return false;
-                }
-
-                if (!state.HasGuid)
+                if (!GuidUtility.HasGuid(component))
                 {
                     allHaveGuid = false;
-                    refusal ??= state.Refusal;
+                    refusal ??= GetRefusal(component);
                 }
             }
 
             return targets.Length > 0;
         }
 
-        private static State GetState(Component component)
+        private static string GetRefusal(Component component)
         {
             EntityId id = component.GetEntityId();
-            if (Cache.TryGetValue(id, out State state))
+            if (!Refusals.TryGetValue(id, out string refusal))
             {
-                return state;
+                GuidUtility.CanCreateGuid(component, out refusal);
+                Refusals.Add(id, refusal);
             }
 
-            state.Eligible = GuidUtility.IsEligible(component, out _);
-            state.HasGuid = state.Eligible && GuidUtility.HasGuid(component);
-            if (state is { Eligible: true, HasGuid: false } && !GuidUtility.CanCreateGuid(component, out string reason))
-            {
-                state.Refusal = reason;
-            }
-
-            Cache[id] = state;
-            return state;
-        }
-
-        private struct State
-        {
-            public bool Eligible;
-            public bool HasGuid;
-            public string Refusal;
+            return refusal;
         }
     }
 }

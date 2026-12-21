@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -107,22 +106,9 @@ namespace EmreeDev.UnityGuidReference
                 throw new ArgumentNullException(nameof(target));
             }
 
-            IReadOnlyList<GUID> guids = GuidManager.GetGuids(target);
-            if (guids.Count == 0)
-            {
-                throw new ArgumentException($"'{target.name}' has no GUID.", nameof(target));
-            }
-
-            GUID main = guids[0];
-            for (int i = 1; i < guids.Count; i++)
-            {
-                if (string.CompareOrdinal(guids[i].ToString(), main.ToString()) < 0)
-                {
-                    main = guids[i];
-                }
-            }
-
-            return main;
+            return GuidLookup.TryGetMainGuid(target, out GUID main)
+                ? main
+                : throw new ArgumentException($"'{target.name}' has no GUID.", nameof(target));
         }
     }
 

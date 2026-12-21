@@ -92,12 +92,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static IReadOnlyList<GUID> GetGuids(Object target)
         {
-            if (!SceneObjects.GetGuidTarget(target, out Object guidTarget, out _))
-            {
-                return Array.Empty<GUID>();
-            }
-
-            return (IReadOnlyList<GUID>)GuidLookup.GetGuids(guidTarget) ?? Array.Empty<GUID>();
+            return (IReadOnlyList<GUID>)GuidLookup.GetGuids(target) ?? Array.Empty<GUID>();
         }
 
         /// <summary>

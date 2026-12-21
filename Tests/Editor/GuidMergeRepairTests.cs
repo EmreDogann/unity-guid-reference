@@ -43,10 +43,12 @@ namespace EmreeDev.UnityGuidReference.Tests
             AddRaw(registry, Parse(MergedGuidText), first);
 
             Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry));
+            GuidLookup.Refresh(registry);
 
-            CollectionAssert.AreEqual(new[] { Parse(MergedGuidText) }, GuidUtility.GetGuids(first));
+            CollectionAssert.AreEqual(new[] { second, first }, registry.entries.Select(e => e.target),
+                "Both entries stay, in the file's order.");
             CollectionAssert.AreEqual(new[] { Parse(MergedGuidText) }, GuidUtility.GetGuids(second));
-            Assert.AreEqual(second, registry.entries[0].target, "The file's order stays within a GUID.");
+            CollectionAssert.IsEmpty(GuidUtility.GetGuids(first), "The GUID resolves to the other object.");
         }
 
         [Test]
@@ -129,8 +131,12 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
 
-            CollectionAssert.AreEqual(new[] { firstGuid }, GuidUtility.GetGuids(FindRoot(scene, "First")));
-            CollectionAssert.AreEqual(new[] { firstGuid }, GuidUtility.GetGuids(FindRoot(scene, "Second")));
+            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            CollectionAssert.AreEqual(new[] { firstGuid.ToString(), firstGuid.ToString() }, registry.entries.Select(e => e.guid));
+            CollectionAssert.AreEquivalent(new[] { FindRoot(scene, "First"), FindRoot(scene, "Second") },
+                registry.entries.Select(e => e.target));
+            CollectionAssert.AreEqual(new[] { firstGuid }, GuidUtility.GetGuids(registry.entries[0].target));
+            CollectionAssert.IsEmpty(GuidUtility.GetGuids(registry.entries[1].target), "Only the first entry's object has the GUID.");
             Assert.IsFalse(scene.isDirty);
         }
 
