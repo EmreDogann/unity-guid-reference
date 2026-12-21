@@ -29,9 +29,9 @@ namespace EmreeDev.UnityGuidReference
         internal string sceneGuid;
 
         /// <summary>
-        ///     Used in Play Mode to clear a copied scene's registry as the scene loads, before the lookup adds it.
+        ///     Repairs a registry before the lookup adds it. Returns false if it shouldn't be added.
         /// </summary>
-        internal static Action<GuidRegistry> EditorRepair;
+        internal static Func<GuidRegistry, bool> EditorRepair;
 #endif
 
         /// <summary>
@@ -43,15 +43,10 @@ namespace EmreeDev.UnityGuidReference
 
         private void Awake()
         {
-            if (!Application.isPlaying)
+            if (Application.isPlaying)
             {
-                return;
+                Register();
             }
-
-#if UNITY_EDITOR
-            EditorRepair?.Invoke(this);
-#endif
-            GuidLookup.AddRegistry(this);
         }
 
 #if UNITY_EDITOR
@@ -64,9 +59,20 @@ namespace EmreeDev.UnityGuidReference
                 return;
             }
 
-            GuidLookup.AddRegistry(this);
+            Register();
         }
 #endif
+
+        private void Register()
+        {
+#if UNITY_EDITOR
+            if (EditorRepair != null && !EditorRepair(this))
+            {
+                return;
+            }
+#endif
+            GuidLookup.AddRegistry(this);
+        }
 
         private void OnDestroy()
         {

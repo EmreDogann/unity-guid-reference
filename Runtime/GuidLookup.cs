@@ -11,7 +11,7 @@ namespace EmreeDev.UnityGuidReference
     /// </summary>
     internal static class GuidLookup
     {
-        /// <summary>List of currently loaded scene registries, in the order they were added.</summary>
+        /// <summary>The loaded scene registries: at runtime in the order they were added, in Edit Mode in scene order.</summary>
         private static readonly List<GuidRegistry> RegistryList = new List<GuidRegistry>();
 
         /// <summary>
@@ -28,7 +28,7 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>Increases each time <see cref="Changed" /> is raised.</summary>
         internal static int Version { get; private set; }
 
-        /// <summary>Read-only list of currently loaded scene registries, in the order they were added.</summary>
+        /// <summary>The loaded scene registries. The first one that lists a GUID for a live object resolves it.</summary>
         internal static IReadOnlyList<GuidRegistry> Registries => RegistryList;
 
         /// <summary>
@@ -67,59 +67,90 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         internal static void AddRegistry(GuidRegistry registry)
         {
-            bool added = !RegistryList.Contains(registry);
-            if (added)
+            if (!RegistryList.Contains(registry))
             {
                 RegistryList.Add(registry);
+
+                // Unity enables them in any order after a script reload, which must not change which scene wins a shared GUID.
+                if (!Application.isPlaying)
+                {
+                    RegistryList.Sort((a, b) => GetSceneIndex(a).CompareTo(GetSceneIndex(b)));
+                }
             }
 
             int invalid = registry.Index.Build(registry.entries);
-            (int heldByScenes, Object holder) = Application.isPlaying ? RemapDuplicates(registry) : default;
-            if (added)
+            if (Application.isPlaying)
             {
-                Warn(registry, invalid, heldByScenes, holder);
+                RemapDuplicates(registry);
+                WarnInvalid(registry, invalid);
             }
 
             NotifyChanged();
         }
 
+        private static int GetSceneIndex(GuidRegistry registry)
+        {
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                if (SceneManager.GetSceneAt(i) == registry.gameObject.scene)
+                {
+                    return i;
+                }
+            }
+
+            return int.MaxValue;
+        }
+
         /// <summary>
-        ///     Gives each of the registry's GUIDs that already resolves to another object a new GUID in the transient index.
+        ///     The registry's GUIDs that resolve to another object, with the objects the registry lists for them.
         /// </summary>
-        /// <returns>How many of them another scene holds, the ones worth a warning, and the first object that holds one.</returns>
-        private static (int HeldByScenes, Object Holder) RemapDuplicates(GuidRegistry registry)
+        internal static List<(GUID Guid, Object Target)> GetDuplicates(GuidRegistry registry)
+        {
+            var duplicates = new List<(GUID, Object)>();
+            foreach (KeyValuePair<GUID, Object> pair in registry.Index)
+            {
+                if (!ResolvesTo(pair.Key, pair.Value))
+                {
+                    duplicates.Add((pair.Key, pair.Value));
+                }
+            }
+
+            return duplicates;
+        }
+
+        /// <summary>
+        ///     Gives each of the registry's duplicates a new GUID in the transient index, and warns about those another
+        ///     scene holds.
+        /// </summary>
+        private static void RemapDuplicates(GuidRegistry registry)
         {
             int heldByScenes = 0;
             Object holder = null;
-            List<(GUID Guid, Object Target)> duplicates = null;
-            foreach (KeyValuePair<GUID, Object> pair in registry.Index)
+            foreach ((GUID guid, Object target) in GetDuplicates(registry))
             {
-                // A duplicate registry is added onto the end of the registry list, so TryResolve will always check
-                // every other registry for a pre-existing guid first.
-                if (!TryResolve(pair.Key, out Object resolved) || ReferenceEquals(resolved, pair.Value))
-                {
-                    continue;
-                }
-
-                if (!IsTransient(pair.Key))
+                if (!IsTransient(guid))
                 {
                     heldByScenes++;
-                    holder ??= resolved;
+                    if (!holder)
+                    {
+                        TryResolve(guid, out holder);
+                    }
                 }
 
-                (duplicates ??= new List<(GUID, Object)>()).Add((pair.Key, pair.Value));
+                registry.Index.Remove(guid);
+                TransientIndex.Set(NewGuid(), target);
             }
 
-            if (duplicates != null)
+            if (heldByScenes > 0)
             {
-                foreach ((GUID guid, Object target) in duplicates)
-                {
-                    registry.Index.Remove(guid);
-                    TransientIndex.Set(NewGuid(), target);
-                }
+                string sceneName = registry.gameObject.scene.name;
+                SceneObjects.TryGetScene(holder, out Scene holderScene);
+                Debug.LogWarning(
+                    $"[GuidRegistry] {heldByScenes} GUID(s) in scene '{sceneName}' are already registered by " +
+                    $"'{holderScene.name}'. Did you duplicate the scene? Their objects in '{sceneName}' were given new GUIDs; references that hold " +
+                    "the old GUIDs still resolve to the first objects.",
+                    registry);
             }
-
-            return (heldByScenes, holder);
         }
 
         /// <summary>
@@ -374,7 +405,7 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Every object a GUID resolves to, once per GUID, in the order their registries were added.
+        ///     Every object a GUID resolves to, once per GUID, in the order of <see cref="Registries" />.
         /// </summary>
         internal static IEnumerable<Object> GetTargets()
         {
@@ -437,59 +468,14 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Warns about a new registry's GUIDs that another scene holds (remapped at runtime, skipped in the Editor)
-        ///     and about its entries with no valid GUID.
+        ///     Warns if the registry has entries with no valid GUID.
         /// </summary>
-        private static void Warn(GuidRegistry registry, int invalid, int heldByScenes, Object holder)
+        internal static void WarnInvalid(GuidRegistry registry, int invalid)
         {
-            string sceneName = registry.gameObject.scene.name;
-            if (heldByScenes > 0)
-            {
-                SceneObjects.TryGetScene(holder, out Scene holderScene);
-                Debug.LogWarning(
-                    $"[GuidRegistry] {heldByScenes} GUID(s) in scene '{sceneName}' are already registered by " +
-                    $"'{holderScene.name}'. Did you duplicate the scene? Their objects in '{sceneName}' were given new GUIDs; references that hold " +
-                    "the old GUIDs still resolve to the first objects.",
-                    registry);
-            }
-#if UNITY_EDITOR
-            // Undo and redo only bring back an earlier state, whose duplicates were warned about when they appeared.
-            else if (!Application.isPlaying && !UnityEditor.Undo.isProcessing)
-            {
-                WarnSkipped(registry, sceneName);
-            }
-#endif
-
             if (invalid > 0)
             {
-                Debug.LogWarning($"[GuidRegistry] {invalid} entries in scene '{sceneName}' hold no valid GUID and were skipped.",
-                    registry);
-            }
-        }
-
-        private static void WarnSkipped(GuidRegistry registry, string sceneName)
-        {
-            int position = RegistryList.IndexOf(registry);
-            int skipped = 0;
-            GuidRegistry holder = null;
-            foreach (GUID guid in registry.Index.Guids)
-            {
-                for (int i = 0; i < position; i++)
-                {
-                    if (RegistryList[i].Index.Contains(guid))
-                    {
-                        skipped++;
-                        holder ??= RegistryList[i];
-                        break;
-                    }
-                }
-            }
-
-            if (skipped > 0)
-            {
                 Debug.LogWarning(
-                    $"[GuidRegistry] {skipped} GUID(s) in scene '{sceneName}' are already registered by " +
-                    $"'{holder.gameObject.scene.name}'. The first registration is kept, and these were skipped.",
+                    $"[GuidRegistry] {invalid} entries in scene '{registry.gameObject.scene.name}' hold no valid GUID and were skipped.",
                     registry);
             }
         }

@@ -109,7 +109,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         internal static GuidRegistry.Entry GetEntry(Scene scene, GUID guid)
         {
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             Assert.IsNotNull(registry, $"{scene.path} has no registry.");
             return registry.entries.Single(entry => entry.guid == guid.ToString());
         }

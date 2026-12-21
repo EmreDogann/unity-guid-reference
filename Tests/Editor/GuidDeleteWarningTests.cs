@@ -54,7 +54,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             CollectionAssert.AreEqual(new[] { 4 }, DeleteWarnings);
             Assert.IsFalse(GuidManager.IsRegistered(parentGuid), "The deleted object's GUID is still registered.");
-            Assert.AreEqual(4, GuidRegistryUtility.TryGetRegistry(scene).entries.Count, "The entries should stay as orphans.");
+            Assert.AreEqual(4, GuidRegistryUtility.FindRegistry(scene).entries.Count, "The entries should stay as orphans.");
         }
 
         [UnityTest]

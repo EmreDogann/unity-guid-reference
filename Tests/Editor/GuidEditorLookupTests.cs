@@ -37,11 +37,11 @@ namespace EmreeDev.UnityGuidReference.Tests
             Undo.PerformUndo();
             Assert.IsFalse(GuidManager.IsRegistered(guid), "Undo didn't unregister the GUID.");
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(go));
-            Assert.AreEqual(registryExists, GuidRegistryUtility.TryGetRegistry(scene) != null, "Registry after undo");
+            Assert.AreEqual(registryExists, GuidRegistryUtility.FindRegistry(scene) != null, "Registry after undo");
 
             Undo.PerformRedo();
             Assert.AreSame(go, GuidManager.ResolveGuid(guid), "Redo didn't register the GUID again.");
-            Assert.AreEqual(scene, GuidRegistryUtility.TryGetRegistry(scene).gameObject.scene);
+            Assert.AreEqual(scene, GuidRegistryUtility.FindRegistry(scene).gameObject.scene);
         }
 
         [Test]
@@ -176,13 +176,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene scene = CreateScene();
             GUID first = CreateGuid(CreateGameObject(scene, "First"));
             GUID second = CreateGuid(CreateGameObject(scene, "Second"));
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             GuidRegistryUtility.RemoveEntry(registry, first);
 
             Undo.IncrementCurrentGroup();
             Undo.DestroyObjectImmediate(registry.gameObject);
             Assert.IsFalse(GuidManager.IsRegistered(second));
-            Assert.IsNull(GuidRegistryUtility.TryGetRegistry(scene));
+            Assert.IsNull(GuidRegistryUtility.FindRegistry(scene));
 
             Undo.PerformUndo();
             Assert.IsFalse(GuidManager.IsRegistered(first));

@@ -232,9 +232,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The registry of a loaded scene, or null.
+        ///     The scene's registry, or null: the one in the lookup, or else one among the root objects of a loaded scene.
         /// </summary>
-        internal static GuidRegistry TryGetRegistry(Scene scene)
+        internal static GuidRegistry FindRegistry(Scene scene)
         {
             foreach (GuidRegistry registry in GuidLookup.Registries)
             {
@@ -244,14 +244,11 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
             }
 
-            return null;
-        }
+            if (!scene.isLoaded)
+            {
+                return null;
+            }
 
-        /// <summary>
-        ///     Searches the scene's root objects for its registry, for scenes whose registry the lookup doesn't hold.
-        /// </summary>
-        internal static GuidRegistry FindRegistry(Scene scene)
-        {
             // Hidden objects are roots like any other, so GetRootGameObjects includes the registry.
             scene.GetRootGameObjects(Roots);
             foreach (GameObject root in Roots)
@@ -275,9 +272,10 @@ namespace EmreeDev.UnityGuidReference.Editor
                 throw new ArgumentException("The scene must be loaded.", nameof(scene));
             }
 
-            GuidRegistry registry = TryGetRegistry(scene);
+            GuidRegistry registry = FindRegistry(scene);
             if (registry)
             {
+                Activate(registry);
                 return registry;
             }
 
@@ -287,7 +285,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             };
             SceneManager.MoveGameObjectToScene(go, scene);
             registry = go.AddComponent<GuidRegistry>();
-            registry.sceneGuid = AssetDatabase.AssetPathToGUID(scene.path);
             Undo.RegisterCreatedObjectUndo(go, "Create GUID Registry");
             return registry;
         }

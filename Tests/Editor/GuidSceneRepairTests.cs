@@ -39,7 +39,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             Scene original = CreateOriginal(out GUID cubeGuid, out _);
             GUID merged = AddMergedGuid(original, FindRoot(original, "Cube"));
-            AddOrphan(GuidRegistryUtility.TryGetRegistry(original), Parse("60000000000000000000000000000001"));
+            AddOrphan(GuidRegistryUtility.FindRegistry(original), Parse("60000000000000000000000000000001"));
             Assert.IsTrue(EditorSceneManager.SaveScene(original));
 
             Scene copy = OpenAdditive(CopySceneFile(original.path, "B"));
@@ -47,12 +47,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject cube = FindRoot(copy, "Cube");
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(cube));
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(cube.GetComponent<BoxCollider>()));
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(copy);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(copy);
             CollectionAssert.IsEmpty(registry.entries, "The copy kept orphans or merged GUIDs.");
             Assert.AreEqual(SceneGuidOf(copy), registry.sceneGuid);
 
             CollectionAssert.AreEquivalent(new[] { cubeGuid, merged }, GuidUtility.GetGuids(FindRoot(original, "Cube")));
             Assert.IsFalse(original.isDirty, "The original was changed.");
+            LogAssert.NoUnexpectedReceived();
 
             GUID created = CreateGuid(cube);
             Assert.AreEqual(GuidUtility.ComputeHash(cube, 0), created, "A GUID created in the copy hashes from the copy.");
@@ -66,20 +67,95 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene original = CreateOriginal(out GUID cubeGuid, out _);
             string copyPath = CopySceneFile(original.path, "B");
             Scene copy = OpenAdditive(copyPath);
-            Assert.IsTrue(copy.isDirty, "The repair should wait for the next Editor update.");
+            StringAssert.Contains(cubeGuid.ToString(), File.ReadAllText(copyPath), "The save should wait for the next Editor update.");
 
-            for (int frame = 0; frame < 10 && copy.isDirty; frame++)
+            for (int frame = 0; frame < 10 && File.ReadAllText(copyPath).Contains(cubeGuid.ToString()); frame++)
             {
                 yield return null;
             }
 
-            Assert.IsFalse(copy.isDirty, "The copy wasn't saved within 10 Editor updates.");
-            StringAssert.DoesNotContain(cubeGuid.ToString(), File.ReadAllText(copyPath));
+            StringAssert.DoesNotContain(cubeGuid.ToString(), File.ReadAllText(copyPath), "The copy wasn't saved within 10 Editor updates.");
+            Assert.IsFalse(copy.isDirty);
             Assert.IsFalse(original.isDirty, "The original was saved too.");
 
             copy = SaveAndReopen(copy);
-            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(copy).entries);
+            CollectionAssert.IsEmpty(GuidRegistryUtility.FindRegistry(copy).entries);
             Assert.IsFalse(copy.isDirty, "The saved copy was repaired again.");
+        }
+
+        /// <summary>Restoring a scene setup sends no sceneOpened, as when the Editor reopens its last scenes.</summary>
+        [UnityTest]
+        public IEnumerator CopiedFile_OpenedByRestoringASceneSetup_IsRepaired()
+        {
+            Scene original = CreateOriginal(out GUID cubeGuid, out _);
+            string copyPath = CopySceneFile(original.path, "B");
+
+            EditorSceneManager.RestoreSceneManagerSetup(new[] { new SceneSetup { path = copyPath, isLoaded = true, isActive = true } });
+            Scene copy = SceneManager.GetSceneByPath(copyPath);
+            Assert.IsFalse(GuidManager.IsRegistered(cubeGuid), "The copy registered the original's GUIDs.");
+            CollectionAssert.IsEmpty(GuidRegistryUtility.FindRegistry(copy).entries);
+            yield return null;
+            yield return null;
+
+            StringAssert.DoesNotContain(cubeGuid.ToString(), File.ReadAllText(copyPath));
+            Assert.IsFalse(copy.isDirty);
+        }
+
+        /// <summary>As a merge leaves a scene where both branches created the first GUID.</summary>
+        [UnityTest]
+        public IEnumerator SecondRegistry_IsFoldedIntoTheFirst()
+        {
+            Scene scene = CreateScene("A");
+            GameObject inFirst = CreateGameObject(scene, "InFirst");
+            GameObject inSecond = CreateGameObject(scene, "InSecond");
+            GameObject neither = CreateGameObject(scene, "Neither");
+            GUID firstGuid = CreateGuid(inFirst);
+            GUID secondGuid = Parse(MergedGuidText);
+            AddUnrepairedRegistry(scene, secondGuid, inSecond);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            Assert.AreEqual(2, CountRegistries(scene));
+
+            scene = SaveAndReopen(scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
+            CollectionAssert.AreEquivalent(new[] { firstGuid.ToString(), secondGuid.ToString() }, registry.entries.Select(e => e.guid));
+            Assert.AreEqual(FindRoot(scene, "InFirst"), GuidManager.ResolveGuid(firstGuid));
+            Assert.AreEqual(FindRoot(scene, "InSecond"), GuidManager.ResolveGuid(secondGuid));
+            yield return null;
+            yield return null;
+
+            Assert.AreEqual(1, CountRegistries(scene), "The second registry is still there.");
+            Assert.IsFalse(scene.isDirty, "Folding the registries dirtied the scene.");
+            Assert.AreEqual(FindRoot(scene, "InSecond"), GuidManager.ResolveGuid(secondGuid), "The GUID went with its registry.");
+
+            CreateGuid(FindRoot(scene, "Neither"));
+            Assert.AreEqual(1, CountRegistries(scene), "Create GUID added a registry.");
+            scene = SaveAndReopen(scene);
+            Assert.AreEqual(1, CountRegistries(scene), "The saved file has another registry.");
+            Assert.AreEqual(3, GuidRegistryUtility.FindRegistry(scene).entries.Count);
+        }
+
+        /// <summary>Adds a registry without the repair that would fold it into the scene's first.</summary>
+        private static void AddUnrepairedRegistry(Scene scene, GUID guid, GameObject target)
+        {
+            System.Func<GuidRegistry, bool> repair = GuidRegistry.EditorRepair;
+            GuidRegistry.EditorRepair = _ => false;
+            try
+            {
+                var go = new GameObject(GuidRegistry.ObjectName);
+                SceneManager.MoveGameObjectToScene(go, scene);
+                var registry = go.AddComponent<GuidRegistry>();
+                registry.sceneGuid = SceneGuidOf(scene);
+                AddRaw(registry, guid, target);
+            }
+            finally
+            {
+                GuidRegistry.EditorRepair = repair;
+            }
+        }
+
+        private static int CountRegistries(Scene scene)
+        {
+            return scene.GetRootGameObjects().Count(root => root.TryGetComponent(out GuidRegistry _));
         }
 
         [Test]
@@ -111,7 +187,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject cube = FindRoot(scene, "Cube");
             CollectionAssert.AreEqual(new[] { cubeGuid }, GuidUtility.GetGuids(cube));
             CollectionAssert.AreEqual(new[] { colliderGuid }, GuidUtility.GetGuids(cube.GetComponent<BoxCollider>()));
-            Assert.AreEqual(newSceneGuid.ToString(), GuidRegistryUtility.TryGetRegistry(scene).sceneGuid);
+            Assert.AreEqual(newSceneGuid.ToString(), GuidRegistryUtility.FindRegistry(scene).sceneGuid);
             Assert.IsFalse(scene.isDirty);
         }
 
@@ -127,7 +203,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene copy = EditorSceneManager.OpenScene(copyPath, OpenSceneMode.Single);
 
             CollectionAssert.AreEqual(new[] { cubeGuid }, GuidUtility.GetGuids(FindRoot(copy, "Cube")));
-            Assert.AreEqual(SceneGuidOf(copy), GuidRegistryUtility.TryGetRegistry(copy).sceneGuid);
+            Assert.AreEqual(SceneGuidOf(copy), GuidRegistryUtility.FindRegistry(copy).sceneGuid);
         }
 
         [Test]
@@ -178,7 +254,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             public void OnProcessScene(Scene scene, BuildReport report)
             {
-                GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+                GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
                 if (Recorded != null && report != null && registry)
                 {
                     Recorded.AddRange(registry.entries.Select(e => e.guid));

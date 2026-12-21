@@ -73,7 +73,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             AddMergedGuid(_owner, _holder.gameObject);
             AddMergedGuid(_targets, _cube);
             GUID main = CreateGuid(_cube);
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.TryGetRegistry(_targets),
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.FindRegistry(_targets),
                 Parse("ffffffffffffffffffffffffffffffff"), _cube);
 
             Assert.IsTrue(GuidUtility.TryGetMainGuid(_cube, out GUID inEditor));
@@ -197,8 +197,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
         }
 
-        [Test]
-        public void CopiedScene_ClearsReferencesToItsOwnGuids_AndKeepsOthers()
+        [UnityTest]
+        public IEnumerator CopiedScene_ClearsReferencesToItsOwnGuids_AndKeepsOthers()
         {
             GameObject local = CreateGameObject(_owner, "Local");
             Assert.IsTrue(GuidReferenceUtility.TryCreateAndAssign(Property(nameof(GuidReferenceHolder.gameObjectRef)), local, out string reason), reason);
@@ -210,6 +210,8 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             string copyPath = CopySceneFile(_owner.path, "OwnerCopy");
             Scene copy = EditorSceneManager.OpenScene(copyPath, OpenSceneMode.Single);
+            yield return null;
+            yield return null;
 
             var copyHolder = FindRoot(copy, "Holder").GetComponent<GuidReferenceHolder>();
             Assert.IsFalse(copyHolder.gameObjectRef.HasGuid, "The copy still references the original's GUID.");

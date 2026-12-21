@@ -48,7 +48,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(PrefabUtility.IsPartOfAnyPrefab(registry.gameObject));
             Assert.IsTrue(scene.isDirty);
             Assert.AreSame(registry, GuidRegistryUtility.GetOrCreateRegistry(scene));
-            Assert.AreSame(registry, GuidRegistryUtility.TryGetRegistry(scene));
+            Assert.AreSame(registry, GuidRegistryUtility.FindRegistry(scene));
             Assert.AreEqual(AssetDatabase.AssetPathToGUID(scene.path), registry.sceneGuid);
         }
 
@@ -60,8 +60,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene without = CreateScene("Without", true);
             CreateGameObject(without);
 
-            Assert.AreEqual(withRegistry, GuidRegistryUtility.TryGetRegistry(withRegistry).gameObject.scene);
-            Assert.IsNull(GuidRegistryUtility.TryGetRegistry(without), "The other scene's registry isn't returned.");
+            Assert.AreEqual(withRegistry, GuidRegistryUtility.FindRegistry(withRegistry).gameObject.scene);
+            Assert.IsNull(GuidRegistryUtility.FindRegistry(without), "The other scene's registry isn't returned.");
         }
 
         [Test]
@@ -114,7 +114,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             scene = SaveAndReopen(scene);
 
             GuidRegistry before = registry;
-            registry = GuidRegistryUtility.TryGetRegistry(scene);
+            registry = GuidRegistryUtility.FindRegistry(scene);
             Assert.IsNotNull(registry);
             Assert.AreNotSame(before, registry, "The reopened scene has a new registry object.");
             Assert.AreEqual(scene, registry.gameObject.scene);
@@ -151,11 +151,14 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject onlyInSecond = CreateGameObject(second, "OnlyInSecond");
             GuidRegistryUtility.AddEntry(secondRegistry, GuidC, onlyInSecond);
 
-            GuidLookup.Reset();
-            GuidLookup.AddRegistry(firstRegistry);
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            string secondPath = second.path;
+            CloseScene(second);
             LogAssert.Expect(LogType.Warning, new Regex(@"2 GUID\(s\) in scene 'Second' are already registered by 'First'"));
-            GuidLookup.AddRegistry(secondRegistry);
+            second = OpenAdditive(secondPath);
             LogAssert.NoUnexpectedReceived();
+            secondRegistry = GuidRegistryUtility.FindRegistry(second);
+            onlyInSecond = FindRoot(second, "OnlyInSecond");
 
             Assert.AreEqual(3, GuidLookup.Count);
             Assert.IsTrue(GuidLookup.TryResolve(GuidA, out Object a));
@@ -172,6 +175,28 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             GuidLookup.RemoveRegistry(firstRegistry);
             Assert.AreEqual(0, GuidLookup.Count);
+        }
+
+        /// <summary>The scenes' order decides, not when each was loaded, because a script reload forgets that.</summary>
+        [Test]
+        public void SharedGuid_GoesToTheFirstSceneInTheHierarchy_EvenWhenLoadedLater()
+        {
+            Scene first = CreateScene("First");
+            Scene second = CreateScene("Second", true);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(first), GuidA, CreateGameObject(first, "InFirst"));
+            GameObject inSecond = CreateGameObject(second, "InSecond");
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), GuidA, inSecond);
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+            // Unloaded, but still first in the Hierarchy.
+            string firstPath = first.path;
+            Assert.IsTrue(EditorSceneManager.CloseScene(first, false));
+            Assert.AreEqual(inSecond, GuidManager.ResolveGuid(GuidA));
+
+            LogAssert.Expect(LogType.Warning, new Regex(@"1 GUID\(s\) in scene 'Second' are already registered by 'First'"));
+            first = OpenAdditive(firstPath);
+            LogAssert.NoUnexpectedReceived();
+            Assert.AreEqual(FindRoot(first, "InFirst"), GuidManager.ResolveGuid(GuidA));
         }
 
         [Test]
@@ -223,7 +248,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene, "Target");
             GUID guid = CreateGuid(go);
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
 
             registry.gameObject.SetActive(false);
             registry.enabled = false;
@@ -240,6 +265,22 @@ namespace EmreeDev.UnityGuidReference.Tests
             scene = SaveAndReopen(scene);
             Assert.IsTrue(GuidLookup.TryResolve(guid, out target));
             Assert.AreEqual(FindRoot(scene, "Target"), target);
+        }
+
+        [Test]
+        public void GetOrCreate_ActivatesARegistryThatIsntRegistered()
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene, "Target");
+            GUID guid = CreateGuid(go);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
+            registry.gameObject.SetActive(false);
+            GuidLookup.Reset();
+
+            Assert.AreSame(registry, GuidRegistryUtility.GetOrCreateRegistry(scene));
+
+            Assert.AreSame(go, GuidManager.ResolveGuid(guid), "The registry wasn't activated.");
+            Assert.AreEqual(1, scene.GetRootGameObjects().Count(root => root.TryGetComponent(out GuidRegistry _)));
         }
 
         [Test]

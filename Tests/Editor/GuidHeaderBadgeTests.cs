@@ -95,7 +95,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             Scene scene = CreateScene();
             CreateGuid(CreateGameObject(scene));
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             var root = new GameObject("Prefab");
             root.AddComponent<BoxCollider>();
             GameObject asset = CreatePrefabAsset(root, "Prefab");

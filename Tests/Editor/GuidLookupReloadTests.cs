@@ -24,18 +24,32 @@ namespace EmreeDev.UnityGuidReference.Tests
         private const string ScenePath = Folder + "/Reload.unity";
         private const string CopyPath = Folder + "/Copy.unity";
         private const string Key = "GuidLookupReloadTests.";
+        private const string ReloadMarker = Key + "Reloading";
 
         /// <summary>Registered from code in Play Mode, so Edit Mode must not see them.</summary>
         private static readonly GUID PlayGuid = GuidTestFixture.Parse("c0de0000000000000000000000000003");
 
         private static readonly GUID KeptGuid = GuidTestFixture.Parse("c0de0000000000000000000000000004");
 
+        /// <summary>A reload opens no scene, so it doesn't warn again about a GUID that two scenes share.</summary>
         [UnityTest]
-        public IEnumerator Lookup_IsFullAfterADomainReload()
+        public IEnumerator Lookup_IsFullAfterADomainReload_WithoutWarnings()
         {
             if (Get("stage") == "")
             {
                 GUID guid = SetUpScene();
+                Scene second = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                Assert.IsTrue(EditorSceneManager.SaveScene(second, CopyPath));
+                var other = new GameObject("Other");
+                SceneManager.MoveGameObjectToScene(other, second);
+                GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), KeptGuid, other);
+                var cube = GuidManager.ResolveGuid<GameObject>(guid);
+                GuidRegistryUtility.AddEntry(GuidRegistryUtility.FindRegistry(cube.scene), KeptGuid, cube);
+                Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+                // The log file, because nothing can listen for logs during the reload.
+                SessionState.SetInt(Key + "logLength", (int)new System.IO.FileInfo(Application.consoleLogPath).Length);
+                Debug.Log(ReloadMarker);
                 SessionState.SetString(Key + "guid", guid.ToString());
                 SessionState.SetString(Key + "stage", "reload");
                 EditorUtility.RequestScriptReload();
@@ -46,10 +60,25 @@ namespace EmreeDev.UnityGuidReference.Tests
             var target = GuidManager.ResolveGuid<GameObject>(GuidTestFixture.Parse(Get("guid")));
             bool resolved = target;
             string name = resolved ? target.name : null;
+            string sharedName = GuidManager.ResolveGuid(KeptGuid) ? GuidManager.ResolveGuid(KeptGuid).name : null;
+            string log = ReadLog(SessionState.GetInt(Key + "logLength", 0));
             CleanUp();
 
             Assert.IsTrue(resolved, "The GUID doesn't resolve after the domain reload.");
             Assert.AreEqual("Cube", name);
+            Assert.AreEqual("Cube", sharedName, "The reload changed which scene has the shared GUID.");
+            StringAssert.Contains(ReloadMarker, log, "The Editor's log can't be read.");
+            StringAssert.DoesNotContain("are already registered by", log);
+        }
+
+        /// <summary>The Editor's log file from character <paramref name="start" /> on; Latin-1, so a character is a byte.</summary>
+        private static string ReadLog(int start)
+        {
+            using var stream = new System.IO.FileStream(Application.consoleLogPath, System.IO.FileMode.Open,
+                System.IO.FileAccess.Read, System.IO.FileShare.ReadWrite);
+            stream.Position = start;
+            using var reader = new System.IO.StreamReader(stream, System.Text.Encoding.GetEncoding(28591));
+            return reader.ReadToEnd();
         }
 
         [UnityTest]
@@ -133,7 +162,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             bool callbackRan = SessionState.GetBool(Key + "callbackRan", false);
 
             // A callback kept from Play Mode would run on the next Edit Mode removal.
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(SceneManager.GetActiveScene());
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(SceneManager.GetActiveScene());
             GameObject cube = (GameObject)registry.entries[0].target;
             GuidUtility.RemoveGuid(cube, GuidTestFixture.Parse(Get("guid")));
             bool callbackRanInEditMode = SessionState.GetBool(Key + "callbackRan", false) && !callbackRan;
@@ -172,7 +201,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 {
                     var cube = GuidManager.ResolveGuid<GameObject>(GuidTestFixture.Parse(Get("guid")));
                     var collider = cube.GetComponent<BoxCollider>();
-                    GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(cube.scene);
+                    GuidRegistry registry = GuidRegistryUtility.FindRegistry(cube.scene);
                     string before = EditorJsonUtility.ToJson(registry);
 
                     Assert.IsTrue(GuidUtility.TryCreateGuid(collider, out GUID created, out string reason), reason);
@@ -232,7 +261,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 {
                     GUID guid = GuidTestFixture.Parse(Get("guid"));
                     var cube = GuidManager.ResolveGuid<GameObject>(guid);
-                    GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(cube.scene);
+                    GuidRegistry registry = GuidRegistryUtility.FindRegistry(cube.scene);
                     string before = EditorJsonUtility.ToJson(registry);
 
                     Assert.IsFalse(GuidUtility.RemoveGuid(cube, guid));
@@ -275,6 +304,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             if (Get("stage") == "")
             {
                 GUID guid = SetUpScene();
+                new GameObject("Holder").AddComponent<GuidReferenceHolder>().gameObjectRef = new GuidReference(guid);
+                Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
                 Assert.IsTrue(AssetDatabase.CopyAsset(ScenePath, CopyPath));
                 SessionState.SetString(Key + "guid", guid.ToString());
 
@@ -297,6 +328,8 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Scene copy = SceneManager.GetSceneByPath(CopyPath);
                 GameObject cube = System.Array.Find(copy.GetRootGameObjects(), g => g.name == "Cube");
                 SessionState.SetBool(Key + "resolvedOld", GuidLookup.TryResolve(GuidTestFixture.Parse(Get("guid")), out _));
+                GameObject holder = Array.Find(copy.GetRootGameObjects(), g => g.name == "Holder");
+                SessionState.SetBool(Key + "referenceCleared", holder && !holder.GetComponent<GuidReferenceHolder>().gameObjectRef.HasGuid);
                 SessionState.SetInt(Key + "cubeGuids", cube ? GuidLookup.GetGuids(cube)?.Count ?? 0 : -1);
                 SessionState.SetString(Key + "stage", "exit");
                 yield return new ExitPlayMode();
@@ -304,11 +337,13 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             string original = Get("guid");
             bool resolvedOld = SessionState.GetBool(Key + "resolvedOld", true);
+            bool referenceCleared = SessionState.GetBool(Key + "referenceCleared", false);
             int cubeGuids = SessionState.GetInt(Key + "cubeGuids", -1);
             string file = System.IO.File.ReadAllText(CopyPath);
             CleanUp();
 
             Assert.IsFalse(resolvedOld, "The original's GUID resolves in the copy.");
+            Assert.IsTrue(referenceCleared, "The copy still references the original's GUID.");
             Assert.AreEqual(0, cubeGuids, "The copy's cube has GUIDs registered (-1: the cube wasn't found).");
             StringAssert.Contains(original, file, "Play Mode must not change the file.");
         }
@@ -372,12 +407,12 @@ namespace EmreeDev.UnityGuidReference.Tests
                 SessionState.EraseString(Key + name);
             }
 
-            foreach (string name in new[] { "playCubeLive", "playCubeInPlayScene", "callbackRan", "resolvedOld" })
+            foreach (string name in new[] { "playCubeLive", "playCubeInPlayScene", "callbackRan", "resolvedOld", "referenceCleared" })
             {
                 SessionState.EraseBool(Key + name);
             }
 
-            foreach (string name in new[] { "options", "playCount", "cubeGuids" })
+            foreach (string name in new[] { "options", "playCount", "cubeGuids", "logLength" })
             {
                 SessionState.EraseInt(Key + name);
             }

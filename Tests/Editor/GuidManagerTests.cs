@@ -116,7 +116,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void GetGuids_ReturnsACopy()
         {
             GUID second = KnownGuid;
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.TryGetRegistry(_scene), second, _go);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.FindRegistry(_scene), second, _go);
             IReadOnlyList<GUID> guids = GuidManager.GetGuids(_go);
             CollectionAssert.AreEquivalent(new[] { _goGuid, second }, guids);
 

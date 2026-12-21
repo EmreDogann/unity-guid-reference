@@ -5,12 +5,14 @@ using UnityEditor;
 using UnityEditor.Build;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
+using UnityEngine;
 using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Repairs a scene's registry under two circumstances:
+    ///     Repairs a registry's entries before it registers:
     ///     <list type="bullet">
     ///         <item>
     ///             Duplicated scenes lose their GUIDs: the GUIDs belong to the original. Otherwise, the scene's .meta
@@ -20,138 +22,198 @@ namespace EmreeDev.UnityGuidReference.Editor
     ///             In the case of something like a version control merge, a GUID listed twice for one object becomes
     ///             one entry. One GUID listed on two objects is left for the user to resolve.
     ///         </item>
+    ///         <item>A scene's second registry is folded into its first.</item>
     ///     </list>
     /// </summary>
     /// <remarks>
-    ///     This repair only takes place when the scene is loaded, so we also handle all the different cases here
-    ///     where that can happen. Play Mode and player builds only clear copies: the lookup's index already leaves
-    ///     orphans out, ignores the order and keeps the first entry of a repeated GUID.
+    ///     A scene that is opening can't be listed or saved yet, so what needs that waits for the next Editor update.
+    ///     Play Mode and player builds only clear copies: the lookup's index already leaves orphans out, ignores the
+    ///     order and keeps the first entry of a repeated GUID.
     /// </remarks>
     [InitializeOnLoad]
     internal static class GuidSceneRepair
     {
-        private static readonly HashSet<string> PendingSaves = new HashSet<string>();
-        private static readonly EditorDeferred DeferredSave = new EditorDeferred(SavePendingRepairs);
+        // The GUIDs each copied scene lost, whose references are still to be cleared.
+        private static readonly Dictionary<Scene, HashSet<string>> OpenedCopies = new Dictionary<Scene, HashSet<string>>();
+        private static readonly List<GuidRegistry> FoldedRegistries = new List<GuidRegistry>();
+        private static readonly EditorDeferred DeferredFinish = new EditorDeferred(FinishOpened);
 
         static GuidSceneRepair()
         {
-            EditorSceneManager.sceneOpened += (scene, _) => RepairOpened(scene);
+            GuidRegistry.EditorRepair = RepairBeforeRegistering;
+            EditorSceneManager.sceneOpened += (scene, _) => WarnOpened(scene);
             EditorSceneManager.sceneSaved += OnSceneSaved;
+        }
 
-            // Play Mode: a copy's registry is cleared as its scene loads, before it registers its GUIDs.
-            GuidRegistry.EditorRepair = registry => ClearIfCopy(registry);
-
-            // Scenes that were open before a domain reload or when the Editor started.
-            EditorDeferred.Run(() =>
+        /// <returns>False for a registry that was folded into another, which must not register.</returns>
+        private static bool RepairBeforeRegistering(GuidRegistry registry)
+        {
+            Scene scene = registry.gameObject.scene;
+            HashSet<string> lostGuids = ClearIfCopy(registry);
+            if (Application.isPlaying)
             {
-                for (int i = 0; i < SceneManager.sceneCount; i++)
+                // The scene's objects can be listed here, and no other script has used its references yet.
+                if (lostGuids != null)
                 {
-                    RepairOpened(SceneManager.GetSceneAt(i));
+                    GuidReferenceUtility.ClearReferences(scene, lostGuids);
                 }
-            });
+
+                return true;
+            }
+
+            if (lostGuids != null)
+            {
+                if (OpenedCopies.TryGetValue(scene, out HashSet<string> earlier))
+                {
+                    lostGuids.UnionWith(earlier);
+                }
+
+                OpenedCopies[scene] = lostGuids;
+                DeferredFinish.Request();
+            }
+
+            RepairMerge(registry);
+
+            GuidRegistry first = GuidRegistryUtility.FindRegistry(scene);
+            if (first == registry || !GuidLookup.Registries.Contains(first))
+            {
+                return true;
+            }
+
+            first.entries.AddRange(registry.entries);
+            registry.entries = new List<GuidRegistry.Entry>();
+            RepairMerge(first);
+            GuidLookup.Refresh(first);
+            FoldedRegistries.Add(registry);
+            DeferredFinish.Request();
+            return false;
         }
 
         /// <summary>
-        ///     Repairs a scene that just opened.
+        ///     Does what had to wait until the opened scenes were loaded.
         /// </summary>
-        private static void RepairOpened(Scene scene)
+        private static void FinishOpened()
         {
-            if (!Repair(scene))
+            foreach (GuidRegistry folded in FoldedRegistries)
             {
-                return;
+                if (folded)
+                {
+                    Object.DestroyImmediate(folded.gameObject);
+                }
             }
 
-            EditorSceneManager.MarkSceneDirty(scene);
-            PendingSaves.Add(scene.path);
-            DeferredSave.Request();
+            FoldedRegistries.Clear();
+
+            var copies = new Dictionary<Scene, HashSet<string>>(OpenedCopies);
+            OpenedCopies.Clear();
+            foreach (KeyValuePair<Scene, HashSet<string>> copy in copies)
+            {
+                if (copy.Key.isLoaded)
+                {
+                    FinishCopy(copy.Key, copy.Value);
+                }
+            }
         }
 
-        private static void SavePendingRepairs()
+        /// <summary>
+        ///     Clears a copied scene's references to the GUIDs it lost, and saves it. It stays dirty if the save fails.
+        /// </summary>
+        private static void FinishCopy(Scene scene, HashSet<string> lostGuids)
         {
-            var paths = new List<string>(PendingSaves);
-            PendingSaves.Clear();
-            if (!GuidRegistryUtility.IsEditing)
+            GuidReferenceUtility.ClearReferences(scene, lostGuids);
+            if (GuidRegistryUtility.IsEditing)
             {
-                return;
-            }
-
-            foreach (string path in paths)
-            {
-                Scene scene = SceneManager.GetSceneByPath(path);
-                if (scene.IsValid() && scene is { isLoaded: true, isDirty: true })
-                {
-                    EditorSceneManager.SaveScene(scene);
-                }
+                EditorSceneManager.MarkSceneDirty(scene);
+                EditorSceneManager.SaveScene(scene);
             }
         }
 
         private static void OnSceneSaved(Scene scene)
         {
-            // "Save As" case: the new file has no asset GUID until it is written.
-            if (Repair(scene))
-            {
-                EditorSceneManager.SaveScene(scene);
-            }
-        }
-
-        /// <summary>
-        ///     Repairs the registry of a scene the user edits.
-        /// </summary>
-        private static bool Repair(Scene scene)
-        {
             if (!GuidRegistryUtility.IsEditing)
             {
-                return false;
+                return;
             }
 
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
-            return registry && Repair(registry);
-        }
-
-        /// <summary>
-        ///     Repairs: clears guids if scene is a copy, then merges entries due to version control merges/conflicts.
-        /// </summary>
-        private static bool Repair(GuidRegistry registry)
-        {
-            bool copy = ClearIfCopy(registry);
-            bool changed = copy || RepairMerge(registry) > 0;
-
-            // Only for a repair that changed entries, and after it, so what reads registries sees the repaired ones.
-            if (changed)
+            // "Save As" case: the new file has no asset GUID until it is written.
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
+            if (registry && ClearIfCopy(registry) is { } lostGuids)
             {
                 GuidLookup.Refresh(registry);
+                FinishCopy(scene, lostGuids);
             }
-
-            return copy;
         }
 
         /// <summary>
-        ///     Checks the registry against its scene's asset GUID.
+        ///     Warns about the GUIDs an opened scene shares with another, and its entries with no valid GUID.
         /// </summary>
-        private static bool ClearIfCopy(GuidRegistry registry)
+        private static void WarnOpened(Scene opened)
+        {
+            foreach (GuidRegistry registry in GuidLookup.Registries)
+            {
+                WarnShared(registry, opened);
+            }
+
+            GuidRegistry openedRegistry = GuidRegistryUtility.FindRegistry(opened);
+            if (openedRegistry)
+            {
+                GuidLookup.WarnInvalid(openedRegistry, new GuidIndex().Build(openedRegistry.entries));
+            }
+        }
+
+        /// <summary>
+        ///     Warns if the registry lost GUIDs to another scene, where either of the two scenes is the opened one.
+        /// </summary>
+        private static void WarnShared(GuidRegistry registry, Scene opened)
+        {
+            Scene scene = registry.gameObject.scene;
+            int lost = 0;
+            string winner = null;
+            foreach ((GUID guid, _) in GuidLookup.GetDuplicates(registry))
+            {
+                GuidLookup.TryResolve(guid, out Object holder);
+                if (SceneObjects.TryGetScene(holder, out Scene holderScene) && (scene == opened || holderScene == opened))
+                {
+                    lost++;
+                    winner ??= holderScene.name;
+                }
+            }
+
+            if (lost > 0)
+            {
+                Debug.LogWarning(
+                    $"[GuidRegistry] {lost} GUID(s) in scene '{scene.name}' are already registered by '{winner}'. " +
+                    "The first scene in the Hierarchy keeps them, and these were skipped.",
+                    registry);
+            }
+        }
+
+        /// <summary>
+        ///     Checks the registry against its scene's asset GUID, and empties it if the scene is a copy.
+        /// </summary>
+        /// <returns>The GUIDs a copy lost, or null if the scene isn't a copy.</returns>
+        private static HashSet<string> ClearIfCopy(GuidRegistry registry)
         {
             string sceneGuid = AssetDatabase.AssetPathToGUID(registry.gameObject.scene.path);
             if (string.IsNullOrEmpty(sceneGuid) || registry.sceneGuid == sceneGuid)
             {
-                return false;
+                return null;
             }
 
-            bool copy = SceneExists(registry.sceneGuid);
-            if (copy)
+            HashSet<string> lostGuids = null;
+            if (SceneExists(registry.sceneGuid))
             {
-                // The copy's references to those GUIDs would resolve to the original's objects.
-                var guids = new HashSet<string>(registry.entries.Select(entry => entry.guid), StringComparer.Ordinal);
+                lostGuids = new HashSet<string>(registry.entries.Select(entry => entry.guid), StringComparer.Ordinal);
                 registry.entries = new List<GuidRegistry.Entry>();
-                GuidReferenceUtility.ClearReferences(registry.gameObject.scene, guids);
             }
 
             registry.sceneGuid = sceneGuid;
-            return copy;
+            return lostGuids;
         }
 
         private static bool SceneExists(string sceneGuid)
         {
-            return UnityEngine.GUID.TryParse(sceneGuid, out UnityEngine.GUID guid) &&
+            return GUID.TryParse(sceneGuid, out GUID guid) &&
                    AssetDatabase.GetMainAssetTypeFromGUID(guid) == typeof(SceneAsset);
         }
 
@@ -231,8 +293,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Clears copied scenes as a player build processes them. The scene file is left as it is. Play Mode
-        ///     clears them in <see cref="GuidRegistry" />'s Awake instead, before the registry registers its GUIDs.
+        ///     Clears copied scenes as a player build processes them. The scene file is left as it is.
         /// </summary>
         internal sealed class SceneProcessor : IProcessSceneWithReport
         {
@@ -247,9 +308,10 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
 
                 GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
-                if (registry)
+                if (registry && ClearIfCopy(registry) is { } lostGuids)
                 {
-                    ClearIfCopy(registry);
+                    // The copy's references to those GUIDs would resolve to the original's objects.
+                    GuidReferenceUtility.ClearReferences(scene, lostGuids);
                 }
             }
         }

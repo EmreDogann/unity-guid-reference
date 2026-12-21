@@ -194,7 +194,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             // The GUID can resolve through another scene's registry while this one lists it for another object.
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(go.scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(go.scene);
             return registry && registry.Index.TryResolve(guid, out Object listed) && listed == target &&
                    GuidRegistryUtility.RemoveEntry(registry, guid);
         }

@@ -60,7 +60,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID second = CreateGuid(go);
 
             Assert.AreEqual(first, second);
-            Assert.AreEqual(1, GuidRegistryUtility.TryGetRegistry(scene).entries.Count);
+            Assert.AreEqual(1, GuidRegistryUtility.FindRegistry(scene).entries.Count);
             Undo.PerformUndo();
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(go), "The second Create GUID added an Undo step.");
         }
@@ -73,7 +73,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             GUID guid = CreateGuid(go.transform);
 
-            Assert.AreEqual(go, GuidRegistryUtility.TryGetRegistry(scene).entries[0].target);
+            Assert.AreEqual(go, GuidRegistryUtility.FindRegistry(scene).entries[0].target);
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(go));
         }
 
@@ -86,7 +86,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID guid = CreateGuid(collider);
 
             Assert.AreEqual(GuidUtility.ComputeHash(collider, 0), guid);
-            Assert.AreEqual(collider, GuidRegistryUtility.TryGetRegistry(scene).entries[0].target);
+            Assert.AreEqual(collider, GuidRegistryUtility.FindRegistry(scene).entries[0].target);
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(collider.gameObject));
         }
 
@@ -111,7 +111,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(copy));
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(copy.GetComponent<BoxCollider>()));
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(colliders[1]));
-            Assert.AreEqual(2, GuidRegistryUtility.TryGetRegistry(scene).entries.Count);
+            Assert.AreEqual(2, GuidRegistryUtility.FindRegistry(scene).entries.Count);
             Assert.AreSame(go, GuidManager.ResolveGuid(guid));
             Assert.AreSame(collider, GuidManager.ResolveGuid(colliderGuid));
 
@@ -165,7 +165,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject go = CreateGameObject(scene);
             GUID first = CreateGuid(go);
             GUID highest = Parse("ffffffffffffffffffffffffffffffff");
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.TryGetRegistry(scene), highest, go);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.FindRegistry(scene), highest, go);
             AssertMain(go, first, "A higher GUID took main.");
 
             GUID merged = AddMergedGuid(scene, go);
@@ -275,7 +275,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 StageUtility.GoToMainStage();
             }
 
-            Assert.IsNull(GuidRegistryUtility.TryGetRegistry(scene));
+            Assert.IsNull(GuidRegistryUtility.FindRegistry(scene));
         }
 
         [Test]
@@ -413,7 +413,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             Assert.IsFalse(GuidUtility.TryCreateGuid(target, out _, out string reason));
             Assert.AreEqual(message, reason);
-            Assert.IsNull(GuidRegistryUtility.TryGetRegistry(scene), "A refused GUID must write nothing.");
+            Assert.IsNull(GuidRegistryUtility.FindRegistry(scene), "A refused GUID must write nothing.");
         }
 
         private static void AssertNoGuidData(string prefabPath, params GUID[] guids)

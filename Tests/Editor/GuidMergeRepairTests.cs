@@ -22,7 +22,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
             GUID guid = CreateGuid(go);
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             AddRaw(registry, guid, go);
 
             Assert.AreEqual(1, GuidSceneRepair.RepairMerge(registry));
@@ -57,7 +57,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
             GUID guid = CreateGuid(go);
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             registry.entries.Insert(0, new GuidRegistry.Entry { guid = guid.ToString() });
 
             GuidSceneRepair.RepairMerge(registry);
@@ -73,7 +73,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             CreateGuid(CreateGameObject(scene, "A"));
             CreateGuid(CreateGameObject(scene, "B"));
             CreateGuid(CreateGameObject(scene, "C"));
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             var before = registry.entries;
 
             Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry));
@@ -106,7 +106,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
 
-            Assert.AreEqual(1, GuidRegistryUtility.TryGetRegistry(scene).entries.Count);
+            Assert.AreEqual(1, GuidRegistryUtility.FindRegistry(scene).entries.Count);
             Assert.IsFalse(scene.isDirty, "Merge repairs stay in memory.");
 
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
@@ -131,7 +131,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
 
-            GuidRegistry registry = GuidRegistryUtility.TryGetRegistry(scene);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             CollectionAssert.AreEqual(new[] { firstGuid.ToString(), firstGuid.ToString() }, registry.entries.Select(e => e.guid));
             CollectionAssert.AreEquivalent(new[] { FindRoot(scene, "First"), FindRoot(scene, "Second") },
                 registry.entries.Select(e => e.target));
