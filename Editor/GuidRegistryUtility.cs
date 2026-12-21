@@ -87,6 +87,8 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private static void OnChangesPublished(ref ObjectChangeEventStream stream)
         {
+            // Before MoveStrayEntries records the registries for Undo.
+            GuidHierarchyDrop.Restore();
             if (EditorApplication.isPlayingOrWillChangePlaymode)
             {
                 return;

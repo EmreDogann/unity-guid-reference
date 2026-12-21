@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Reflection;
 using System.Text.RegularExpressions;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
@@ -7,6 +8,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
@@ -55,6 +57,73 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject reopenedMover = FindRoot(reopened, "Mover");
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(reopenedMover));
             Assert.AreSame(reopenedMover, GuidManager.ResolveGuid(guid));
+        }
+
+        [UnityTest]
+        public IEnumerator HierarchyDrop_AcrossScenes_LogsNoCrossSceneWarning_AndMovesTheGuids()
+        {
+            Scene first = CreateScene("First");
+            Scene second = CreateScene("Second", true);
+            GameObject mover = CreateGameObject(first, "Mover");
+            GameObject child = CreateGameObject(first, "Child");
+            child.transform.SetParent(mover.transform);
+            GameObject anchor = CreateGameObject(second, "Anchor");
+            GUID guid = CreateGuid(mover);
+            GUID childGuid = CreateGuid(child);
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+            var warnings = 0;
+            Application.LogCallback count = (message, _, _) => warnings += message.Contains("Cross scene reference") ? 1 : 0;
+            Application.logMessageReceived += count;
+            try
+            {
+                DropInHierarchy(mover, anchor);
+                Assert.AreEqual(second, mover.scene, "The drop didn't move the object.");
+                yield return null;
+            }
+            finally
+            {
+                Application.logMessageReceived -= count;
+            }
+
+            Assert.AreEqual(0, warnings, "Unity found the registry referencing the dropped object.");
+            CollectionAssert.IsEmpty(GuidRegistryUtility.TryGetRegistry(first).Entries);
+            CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover));
+            CollectionAssert.AreEqual(new[] { childGuid }, GuidUtility.GetGuids(child));
+
+            Undo.PerformUndo();
+            yield return null;
+            Assert.AreEqual(first, mover.scene);
+            CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover), "Undo brought back a blank entry.");
+            CollectionAssert.AreEqual(new[] { childGuid }, GuidUtility.GetGuids(child));
+        }
+
+        [UnityTest]
+        public IEnumerator HierarchyDrop_WithinAScene_LeavesTheEntriesAsTheyWere()
+        {
+            Scene scene = CreateScene("First");
+            GameObject mover = CreateGameObject(scene, "Mover");
+            GameObject anchor = CreateGameObject(scene, "Anchor");
+            GUID guid = CreateGuid(mover);
+
+            DropInHierarchy(mover, anchor);
+            Assert.AreEqual(anchor.transform, mover.transform.parent, "The drop didn't reparent the object.");
+            yield return null;
+            yield return null;
+
+            CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover));
+            Assert.AreSame(mover, GuidRegistryUtility.TryGetRegistry(scene).Entries[0].target);
+        }
+
+        /// <summary>Drops <paramref name="dragged" /> onto <paramref name="target" /> as the Hierarchy window does.</summary>
+        private static void DropInHierarchy(GameObject dragged, GameObject target)
+        {
+            MethodInfo drop = typeof(DragAndDrop).GetMethod("DropOnHierarchyWindow", BindingFlags.NonPublic | BindingFlags.Static);
+            Assert.IsNotNull(drop, "DragAndDrop.DropOnHierarchyWindow is gone.");
+            Undo.IncrementCurrentGroup();
+            DragAndDrop.PrepareStartDrag();
+            DragAndDrop.objectReferences = new Object[] { dragged };
+            drop.Invoke(null, new object[] { target.GetEntityId(), HierarchyDropFlags.DropUpon, null, true });
         }
 
         /// <summary>An untitled scene can't create GUIDs, but it can take moved ones and keep them when first saved.</summary>
