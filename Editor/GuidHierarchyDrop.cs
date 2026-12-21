@@ -76,6 +76,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                         continue;
                     }
 
+                    // Written directly, not in an edit scope, because Restore puts it back before anything can save it.
                     HiddenEntries.Add(new Hidden(registry, entry.guid, entry.target));
                     entry.target = null;
                     entries[i] = entry;
@@ -103,7 +104,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
 
                 List<GuidRegistry.Entry> entries = hidden.Registry.entries;
-                int index = entries.FindIndex(entry => entry.guid == hidden.Guid && !entry.target);
+                int index = GuidRegistryUtility.Find(entries, hidden.Guid, null);
                 if (index >= 0)
                 {
                     GuidRegistry.Entry entry = entries[index];

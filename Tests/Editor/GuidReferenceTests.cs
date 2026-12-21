@@ -73,7 +73,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             AddMergedGuid(_owner, _holder.gameObject);
             AddMergedGuid(_targets, _cube);
             GUID main = CreateGuid(_cube);
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.FindRegistry(_targets),
+            GuidRegistryUtility.Put(GuidRegistryUtility.FindRegistry(_targets),
                 Parse("ffffffffffffffffffffffffffffffff"), _cube);
 
             Assert.IsTrue(GuidUtility.TryGetMainGuid(_cube, out GUID inEditor));

@@ -42,9 +42,9 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Assert.IsTrue(EditorSceneManager.SaveScene(second, CopyPath));
                 var other = new GameObject("Other");
                 SceneManager.MoveGameObjectToScene(other, second);
-                GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), KeptGuid, other);
+                GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(second), KeptGuid, other);
                 var cube = GuidManager.ResolveGuid<GameObject>(guid);
-                GuidRegistryUtility.AddEntry(GuidRegistryUtility.FindRegistry(cube.scene), KeptGuid, cube);
+                GuidRegistryUtility.Put(GuidRegistryUtility.FindRegistry(cube.scene), KeptGuid, cube);
                 Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
 
                 // The log file, because nothing can listen for logs during the reload.
@@ -273,12 +273,11 @@ namespace EmreeDev.UnityGuidReference.Tests
                     Assert.IsNull(popup.Q<Label>(className: "guid-popup__tag"), "A scene GUID has a tag.");
                     Assert.IsFalse(popup.Q<Button>(className: "guid-popup__remove").enabledSelf);
 
-                    Assert.Throws<InvalidOperationException>(() => GuidRegistryUtility.AddEntry(registry, PlayGuid, cube));
-                    Assert.Throws<InvalidOperationException>(() => GuidRegistryUtility.RemoveEntry(registry, guid));
-                    Assert.Throws<InvalidOperationException>(() => GuidRegistryUtility.Reclaim(registry, guid, cube));
+                    Assert.Throws<InvalidOperationException>(() => GuidRegistryUtility.Put(registry, PlayGuid, cube));
+                    Assert.Throws<InvalidOperationException>(() => GuidRegistryUtility.Remove(registry, guid, cube));
                     Assert.Throws<InvalidOperationException>(GuidRegistryUtility.MoveStrayEntries);
                     Assert.Throws<InvalidOperationException>(() => GuidRegistryUtility.GetOrCreateRegistry(cube.scene));
-                    Assert.Throws<InvalidOperationException>(() => GuidLookup.Refresh(registry));
+                    Assert.Throws<InvalidOperationException>(() => GuidLookup.Refresh(new[] { registry }));
                     Assert.AreEqual(before, EditorJsonUtility.ToJson(registry));
                     Assert.AreSame(cube, GuidManager.ResolveGuid(guid));
                 });

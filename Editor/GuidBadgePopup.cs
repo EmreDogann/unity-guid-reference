@@ -138,7 +138,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
             else if (guids.Count == 0)
             {
-                list.Add(CreateAddRow("No GUID", "Create GUID", () => Create(target)));
+                list.Add(CreateAddRow("No GUID", "Create GUID", () => GuidUtility.CreateGuids(target)));
             }
         }
 
@@ -162,17 +162,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             string placeholder = $"{withGuid} of {_targets.Length} have a GUID";
             Action create = withGuid == _targets.Length
                 ? null
-                : () =>
-                {
-                    // One Undo step for the whole selection. Objects that have a GUID add nothing.
-                    using (new UndoGroup("Create GUIDs"))
-                    {
-                        foreach (Object target in _targets)
-                        {
-                            Create(target);
-                        }
-                    }
-                };
+                : () => GuidUtility.CreateGuids(_targets);
             string tooltip = create == null
                 ? "Every selected object has a GUID."
                 : "Create missing GUIDs.";
@@ -237,13 +227,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            using (new UndoGroup("Remove All GUIDs"))
-            {
-                foreach (Object target in _targets)
-                {
-                    GuidUtility.RemoveAllGuids(target);
-                }
-            }
+            GuidUtility.RemoveAllGuids(_targets);
         }
 
         private VisualElement CreateRow(Object target, GUID guid, bool isMain, bool showTag)
@@ -328,14 +312,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             var icon = new Image { image = texture };
             icon.AddToClassList("guid-popup__icon");
             return icon;
-        }
-
-        private static void Create(Object target)
-        {
-            if (!GuidUtility.TryCreateGuid(target, out _, out string reason))
-            {
-                Debug.LogWarning($"Create GUID: {reason}", target);
-            }
         }
     }
 }

@@ -108,8 +108,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene first = CreateScene("First");
             Scene second = CreateScene("Second", true);
             GameObject inFirst = CreateGameObject(first, "InFirst");
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(first), SharedGuid, inFirst);
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid,
+            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(first), SharedGuid, inFirst);
+            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid,
                 CreateGameObject(second, "InSecond"));
 
             Assert.AreSame(inFirst, GuidManager.ResolveGuid(SharedGuid));
@@ -122,11 +122,11 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             Scene first = CreateScene("First");
             Scene second = CreateScene("Second", true);
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(first), SharedGuid,
+            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(first), SharedGuid,
                 CreateGameObject(first, "InFirst"));
             var holder = CreateGameObject(first, "Holder").AddComponent<GuidReferenceHolder>();
             GameObject inSecond = CreateGameObject(second, "InSecond");
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid, inSecond);
+            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid, inSecond);
 
             Assert.IsFalse(GuidUtility.HasGuid(inSecond));
             CollectionAssert.IsEmpty(GuidManager.GetGuids(inSecond));
@@ -174,10 +174,11 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void DestroyingARegistry_UnregistersWhatItRegistered_AfterAnEdit()
         {
             Scene scene = CreateScene();
-            GUID first = CreateGuid(CreateGameObject(scene, "First"));
+            GameObject firstObject = CreateGameObject(scene, "First");
+            GUID first = CreateGuid(firstObject);
             GUID second = CreateGuid(CreateGameObject(scene, "Second"));
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
-            GuidRegistryUtility.RemoveEntry(registry, first);
+            GuidRegistryUtility.Remove(registry, first, firstObject);
 
             Undo.IncrementCurrentGroup();
             Undo.DestroyObjectImmediate(registry.gameObject);

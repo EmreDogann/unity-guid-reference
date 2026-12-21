@@ -161,7 +161,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistry secondRegistry = GuidRegistryUtility.GetOrCreateRegistry(second);
             AddOrphan(secondRegistry, freedGuid);
             GameObject holder = CreateGameObject(second, "Holder");
-            GuidRegistryUtility.AddEntry(secondRegistry, blockedGuid, holder);
+            GuidRegistryUtility.Put(secondRegistry, blockedGuid, holder);
 
             MoveToScene(freed, second);
             MoveToScene(blocked, second);

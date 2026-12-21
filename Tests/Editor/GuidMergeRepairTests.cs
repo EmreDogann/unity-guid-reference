@@ -43,7 +43,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             AddRaw(registry, Parse(MergedGuidText), first);
 
             Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry));
-            GuidLookup.Refresh(registry);
+            GuidLookup.Refresh(new[] { registry });
 
             CollectionAssert.AreEqual(new[] { second, first }, registry.entries.Select(e => e.target),
                 "Both entries stay, in the file's order.");

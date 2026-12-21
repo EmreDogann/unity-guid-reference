@@ -186,14 +186,6 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Rebuilds an added registry's index after its entries change. Edit Mode only.
-        /// </summary>
-        internal static void Refresh(GuidRegistry registry)
-        {
-            Refresh(new[] { registry });
-        }
-
-        /// <summary>
         ///     Rebuilds several added registries' indexes, then notifies once, so a GUID moving between them never stops
         ///     resolving. Edit Mode only.
         /// </summary>

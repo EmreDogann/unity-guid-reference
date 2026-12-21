@@ -55,12 +55,12 @@ namespace EmreeDev.UnityGuidReference.Tests
             var orphanTarget = new GameObject("Orphan");
 
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.PlainGuid, plain);
-            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.ColliderGuid, collider);
-            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.InactiveGuid, inactive);
-            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.CrateGuid, crate);
-            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.LidGuid, lid);
-            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.OrphanGuid, orphanTarget);
+            GuidRegistryUtility.Put(registry, RuntimeTestData.PlainGuid, plain);
+            GuidRegistryUtility.Put(registry, RuntimeTestData.ColliderGuid, collider);
+            GuidRegistryUtility.Put(registry, RuntimeTestData.InactiveGuid, inactive);
+            GuidRegistryUtility.Put(registry, RuntimeTestData.CrateGuid, crate);
+            GuidRegistryUtility.Put(registry, RuntimeTestData.LidGuid, lid);
+            GuidRegistryUtility.Put(registry, RuntimeTestData.OrphanGuid, orphanTarget);
             Object.DestroyImmediate(orphanTarget);
 
             var holder = new GameObject(RuntimeTestData.HolderName).AddComponent<GuidReferenceHolder>();

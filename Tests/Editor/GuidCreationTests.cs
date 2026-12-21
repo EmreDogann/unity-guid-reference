@@ -127,7 +127,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject go = CreateGameObject(scene);
             GameObject other = CreateGameObject(scene, "Other");
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            GuidRegistryUtility.AddEntry(registry, GuidUtility.ComputeHash(go, 0), other);
+            GUID hash = GuidUtility.ComputeHash(go, 0);
+            Assert.AreEqual(GuidRegistryUtility.PutResult.Added, GuidRegistryUtility.Put(registry, hash, other));
+            Assert.AreEqual(GuidRegistryUtility.PutResult.AlreadyListed, GuidRegistryUtility.Put(registry, hash, other));
+            Assert.AreEqual(GuidRegistryUtility.PutResult.Refused, GuidRegistryUtility.Put(registry, hash, go));
 
             Assert.AreEqual(GuidUtility.ComputeHash(go, 1), CreateGuid(go));
             Assert.AreEqual(2, registry.entries.Count);
@@ -142,7 +145,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
             if (salt == 1)
             {
-                GuidRegistryUtility.AddEntry(registry, GuidUtility.ComputeHash(go, 0), CreateGameObject(scene, "Other"));
+                GuidRegistryUtility.Put(registry, GuidUtility.ComputeHash(go, 0), CreateGameObject(scene, "Other"));
             }
 
             GUID hash = GuidUtility.ComputeHash(go, salt);
@@ -165,7 +168,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject go = CreateGameObject(scene);
             GUID first = CreateGuid(go);
             GUID highest = Parse("ffffffffffffffffffffffffffffffff");
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.FindRegistry(scene), highest, go);
+            GuidRegistryUtility.Put(GuidRegistryUtility.FindRegistry(scene), highest, go);
             AssertMain(go, first, "A higher GUID took main.");
 
             GUID merged = AddMergedGuid(scene, go);
@@ -192,7 +195,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             // A merge can leave the entries unsorted until the scene's repair runs.
             AddRaw(registry, high, go);
             AddRaw(registry, low, go);
-            GuidLookup.Refresh(registry);
+            GuidLookup.Refresh(new[] { registry });
 
             Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
             Assert.AreEqual(low, main);
@@ -214,6 +217,58 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Undo.PerformUndo();
             CollectionAssert.AreEquivalent(new[] { first, second }, GuidUtility.GetGuids(go));
+        }
+
+        [Test]
+        public void CreateGuids_ForASelection_RefreshesOnce_InOneUndoStep()
+        {
+            Scene scene = CreateScene();
+            GuidRegistryUtility.GetOrCreateRegistry(scene);
+            GameObject a = CreateGameObject(scene, "A");
+            GameObject b = CreateGameObject(scene, "B");
+            var collider = b.AddComponent<BoxCollider>();
+            Undo.IncrementCurrentGroup();
+
+            int version = GuidLookup.Version;
+            GuidUtility.CreateGuids(a, a.transform, b.transform, collider);
+
+            Assert.AreEqual(version + 1, GuidLookup.Version);
+            Assert.AreEqual(1, GuidUtility.GetGuids(a).Count, "A GameObject and its Transform are one target.");
+            Assert.AreEqual(1, GuidUtility.GetGuids(b).Count);
+            Assert.AreEqual(1, GuidUtility.GetGuids(collider).Count);
+
+            Undo.PerformUndo();
+            CollectionAssert.IsEmpty(GuidRegistryUtility.FindRegistry(scene).entries);
+        }
+
+        /// <summary>The second scene's registry is created between two edits of the first scene's.</summary>
+        [Test]
+        public void CreateAndRemoveGuids_AcrossTwoScenes_AreOneUndoStepEach()
+        {
+            Scene first = CreateScene("First");
+            Scene second = CreateScene("Second", true);
+            CreateGuid(CreateGameObject(first, "Existing"));
+            Object[] targets =
+            {
+                CreateGameObject(first, "A"), CreateGameObject(second, "B"), CreateGameObject(first, "C"), CreateGameObject(second, "D")
+            };
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            Undo.IncrementCurrentGroup();
+
+            GuidUtility.CreateGuids(targets);
+            Assert.IsTrue(System.Array.TrueForAll(targets, GuidUtility.HasGuid));
+            Assert.IsTrue(first.isDirty && second.isDirty);
+            Undo.PerformUndo();
+            Assert.IsFalse(System.Array.Exists(targets, GuidUtility.HasGuid), "One undo left a GUID.");
+            Assert.AreEqual(1, GuidRegistryUtility.FindRegistry(first).entries.Count);
+            Undo.PerformRedo();
+            Assert.IsTrue(System.Array.TrueForAll(targets, GuidUtility.HasGuid), "One redo left out a GUID.");
+
+            Undo.IncrementCurrentGroup();
+            Assert.AreEqual(4, GuidUtility.RemoveAllGuids(targets));
+            Assert.IsFalse(System.Array.Exists(targets, GuidUtility.HasGuid));
+            Undo.PerformUndo();
+            Assert.IsTrue(System.Array.TrueForAll(targets, GuidUtility.HasGuid), "One undo didn't bring every GUID back.");
         }
 
         [Test]

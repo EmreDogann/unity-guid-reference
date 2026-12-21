@@ -65,7 +65,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void Registry_AddEntry_KeepsEntriesSorted_AndUndoes()
+        public void Registry_Put_KeepsEntriesSorted_AndUndoes()
         {
             Scene scene = CreateScene();
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
@@ -73,10 +73,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject b = CreateGameObject(scene, "B");
             GameObject c = CreateGameObject(scene, "C");
 
-            GuidRegistryUtility.AddEntry(registry, GuidC, c);
-            GuidRegistryUtility.AddEntry(registry, GuidA, a);
+            GuidRegistryUtility.Put(registry, GuidC, c);
+            GuidRegistryUtility.Put(registry, GuidA, a);
             Undo.IncrementCurrentGroup();
-            GuidRegistryUtility.AddEntry(registry, GuidB, b);
+            GuidRegistryUtility.Put(registry, GuidB, b);
 
             CollectionAssert.AreEqual(new[] { GuidA.ToString(), GuidB.ToString(), GuidC.ToString() },
                 registry.entries.Select(e => e.guid));
@@ -86,14 +86,14 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void Registry_AddEntry_RefusesTargetInAnotherScene()
+        public void Registry_Put_RefusesTargetInAnotherScene()
         {
             Scene first = CreateScene("First");
             Scene second = CreateScene("Second", true);
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(first);
 
             Assert.Throws<System.ArgumentException>(() =>
-                GuidRegistryUtility.AddEntry(registry, GuidA, CreateGameObject(second)));
+                GuidRegistryUtility.Put(registry, GuidA, CreateGameObject(second)));
         }
 
         [Test]
@@ -107,9 +107,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject crate = InstantiatePrefab(CreatePrefabAsset(crateRoot, "Crate"), scene);
 
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            GuidRegistryUtility.AddEntry(registry, GuidA, plain);
-            GuidRegistryUtility.AddEntry(registry, GuidB, collider);
-            GuidRegistryUtility.AddEntry(registry, GuidC, crate.transform.GetChild(0).gameObject);
+            GuidRegistryUtility.Put(registry, GuidA, plain);
+            GuidRegistryUtility.Put(registry, GuidB, collider);
+            GuidRegistryUtility.Put(registry, GuidC, crate.transform.GetChild(0).gameObject);
 
             scene = SaveAndReopen(scene);
 
@@ -143,13 +143,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene second = CreateScene("Second", true);
             GameObject inFirst = CreateGameObject(first, "InFirst");
             GuidRegistry firstRegistry = GuidRegistryUtility.GetOrCreateRegistry(first);
-            GuidRegistryUtility.AddEntry(firstRegistry, GuidA, inFirst);
-            GuidRegistryUtility.AddEntry(firstRegistry, GuidB, inFirst);
+            GuidRegistryUtility.Put(firstRegistry, GuidA, inFirst);
+            GuidRegistryUtility.Put(firstRegistry, GuidB, inFirst);
             GuidRegistry secondRegistry = GuidRegistryUtility.GetOrCreateRegistry(second);
-            GuidRegistryUtility.AddEntry(secondRegistry, GuidA, CreateGameObject(second, "InSecondA"));
-            GuidRegistryUtility.AddEntry(secondRegistry, GuidB, CreateGameObject(second, "InSecondB"));
+            GuidRegistryUtility.Put(secondRegistry, GuidA, CreateGameObject(second, "InSecondA"));
+            GuidRegistryUtility.Put(secondRegistry, GuidB, CreateGameObject(second, "InSecondB"));
             GameObject onlyInSecond = CreateGameObject(second, "OnlyInSecond");
-            GuidRegistryUtility.AddEntry(secondRegistry, GuidC, onlyInSecond);
+            GuidRegistryUtility.Put(secondRegistry, GuidC, onlyInSecond);
 
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
             string secondPath = second.path;
@@ -183,9 +183,9 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             Scene first = CreateScene("First");
             Scene second = CreateScene("Second", true);
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(first), GuidA, CreateGameObject(first, "InFirst"));
+            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(first), GuidA, CreateGameObject(first, "InFirst"));
             GameObject inSecond = CreateGameObject(second, "InSecond");
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), GuidA, inSecond);
+            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(second), GuidA, inSecond);
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
 
             // Unloaded, but still first in the Hierarchy.
@@ -205,10 +205,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene first = CreateScene("First");
             Scene second = CreateScene("Second", true);
             GameObject inFirst = CreateGameObject(first, "InFirst");
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(first), GuidA, inFirst);
+            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(first), GuidA, inFirst);
             GameObject inSecond = CreateGameObject(second, "InSecond");
             GuidRegistry secondRegistry = GuidRegistryUtility.GetOrCreateRegistry(second);
-            GuidRegistryUtility.AddEntry(secondRegistry, GuidA, inSecond);
+            GuidRegistryUtility.Put(secondRegistry, GuidA, inSecond);
 
             int firstCalls = 0;
             int secondCalls = 0;
@@ -219,7 +219,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(inSecond, GuidManager.ResolveGuid(GuidA, () => secondCalls++));
             Assert.AreEqual(1, firstCalls, "The destroyed object's callback wasn't called.");
 
-            GuidLookup.Refresh(secondRegistry);
+            GuidLookup.Refresh(new[] { secondRegistry });
             Assert.AreEqual(0, secondCalls, "A callback fired though the GUID still resolves to its object.");
         }
 
@@ -230,7 +230,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene second = CreateScene("Second", true);
             GameObject mover = CreateGameObject(first, "Mover");
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(first);
-            GuidRegistryUtility.AddEntry(registry, GuidA, mover);
+            GuidRegistryUtility.Put(registry, GuidA, mover);
             GuidLookup.Reset();
             GuidLookup.AddRegistry(registry);
 

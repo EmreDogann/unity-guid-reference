@@ -108,6 +108,39 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static bool TryCreateGuid(Object obj, out GUID guid, out string reason)
         {
+            using (new UndoGroup("Create GUID"))
+            {
+                return TryCreate(obj, out guid, out reason);
+            }
+        }
+
+        /// <summary>
+        ///     Creates the missing GUIDs of several objects in one Undo step, and logs why an object can't have one.
+        /// </summary>
+        internal static void CreateGuids(params Object[] objects)
+        {
+            // The lookup doesn't change inside the scope, so an object and its Transform would each get a GUID.
+            var seen = new HashSet<Object>();
+            using (new UndoGroup("Create GUIDs"))
+            using (GuidRegistryUtility.Edit())
+            {
+                foreach (Object obj in objects)
+                {
+                    if (SceneObjects.GetGuidTarget(obj, out Object target, out _) && !seen.Add(target))
+                    {
+                        continue;
+                    }
+
+                    if (!TryCreate(obj, out _, out string reason))
+                    {
+                        Debug.LogWarning($"Create GUID: {reason}", obj);
+                    }
+                }
+            }
+        }
+
+        private static bool TryCreate(Object obj, out GUID guid, out string reason)
+        {
             guid = default;
             if (!CanCreateGuid(obj, out Object target, out GameObject go, out reason))
             {
@@ -125,19 +158,14 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return true;
             }
 
-            using (new UndoGroup("Create GUID"))
+            // The first hash that isn't all zero and that no live object holds.
+            GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(go.scene);
+            uint salt = 0;
+            do
             {
-                GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(go.scene);
-                guid = ComputeFreeHash(target, registry, out bool orphaned);
-                if (orphaned)
-                {
-                    GuidRegistryUtility.Reclaim(registry, guid, target);
-                }
-                else
-                {
-                    GuidRegistryUtility.AddEntry(registry, guid, target);
-                }
-            }
+                guid = ComputeHash(target, salt++);
+            } while (guid == default || GuidRegistryUtility.Put(registry, guid, target) is not
+                         (GuidRegistryUtility.PutResult.Added or GuidRegistryUtility.PutResult.TookOrphan));
 
             return true;
         }
@@ -193,34 +221,30 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return GuidLookup.Unregister(guid);
             }
 
-            // The GUID can resolve through another scene's registry while this one lists it for another object.
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(go.scene);
-            return registry && registry.Index.TryResolve(guid, out Object listed) && listed == target &&
-                   GuidRegistryUtility.RemoveEntry(registry, guid);
+            return registry && GuidRegistryUtility.Remove(registry, guid, target);
         }
 
         /// <summary>
-        ///     Removes every GUID of the object that <see cref="CanRemoveGuid" /> allows.
+        ///     Removes every GUID of the objects that <see cref="CanRemoveGuid" /> allows, in one Undo step.
         /// </summary>
         /// <returns>
         ///     The number of guids removed.
         /// </returns>
-        internal static int RemoveAllGuids(Object obj)
+        internal static int RemoveAllGuids(params Object[] objects)
         {
-            List<GUID> guids = GetGuids(obj);
-            if (guids.Count == 0)
-            {
-                return 0;
-            }
-
             int removed = 0;
             using (new UndoGroup("Remove All GUIDs"))
+            using (GuidRegistryUtility.Edit())
             {
-                foreach (GUID guid in guids)
+                foreach (Object obj in objects)
                 {
-                    if (RemoveGuid(obj, guid))
+                    foreach (GUID guid in GetGuids(obj))
                     {
-                        removed++;
+                        if (RemoveGuid(obj, guid))
+                        {
+                            removed++;
+                        }
                     }
                 }
             }
@@ -240,40 +264,6 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
             return GuidHash.Compute(sceneGuid, GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(target)), salt);
-        }
-
-        /// <summary>
-        ///     The object's first hash that isn't all zero and that no entry in its scene's <paramref name="registry" /> holds.
-        ///     <paramref name="orphaned" /> tells whether an orphan holds it.
-        /// </summary>
-        private static GUID ComputeFreeHash(Object target, GuidRegistry registry, out bool orphaned)
-        {
-            var taken = new Dictionary<string, bool>();
-            foreach (GuidRegistry.Entry entry in registry.entries)
-            {
-                taken[entry.guid] = (taken.TryGetValue(entry.guid, out bool live) && live) || entry.target;
-            }
-
-            for (uint salt = 0;; salt++)
-            {
-                GUID guid = ComputeHash(target, salt);
-                if (guid == default)
-                {
-                    continue;
-                }
-
-                if (!taken.TryGetValue(guid.ToString(), out bool live))
-                {
-                    orphaned = false;
-                    return guid;
-                }
-
-                if (!live)
-                {
-                    orphaned = true;
-                    return guid;
-                }
-            }
         }
     }
 }

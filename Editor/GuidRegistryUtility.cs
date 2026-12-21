@@ -9,7 +9,8 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Finds, creates and edits scene registries. Every edit keeps the entries sorted by GUID.
+    ///     Finds, creates and edits scene registries. <see cref="Put" /> and <see cref="Remove" /> keep the entries sorted
+    ///     by GUID.
     /// </summary>
     [InitializeOnLoad]
     internal static class GuidRegistryUtility
@@ -19,6 +20,10 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         // Reused by Reconcile.
         private static readonly GuidIndex Expected = new GuidIndex();
+
+        // The registries changed in the open edit scopes.
+        private static readonly List<GuidRegistry> Edited = new List<GuidRegistry>();
+        private static int _editDepth;
 
         static GuidRegistryUtility()
         {
@@ -117,7 +122,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 Object restored = EditorUtility.EntityIdToObject(entry.target.GetEntityId());
                 if (restored)
                 {
-                    // The saved data doesn't change: it already refers to this object.
+                    // Written directly, not in an edit scope: the saved data already refers to this object.
                     entry.target = restored;
                     entries[i] = entry;
                 }
@@ -170,25 +175,23 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static void MoveStrayEntries()
         {
             RequireEditing();
-            var changed = new List<GuidRegistry>();
 
             // A copy, because GetOrCreateRegistry adds to the lookup's registries.
-            foreach (GuidRegistry source in new List<GuidRegistry>(GuidLookup.Registries))
+            var sources = new List<GuidRegistry>(GuidLookup.Registries);
+            using EditScope scope = Edit();
+            foreach (GuidRegistry source in sources)
             {
                 Scene scene = source.gameObject.scene;
                 for (int i = source.entries.Count - 1; i >= 0; i--)
                 {
                     GuidRegistry.Entry entry = source.entries[i];
                     if (!SceneObjects.TryGetScene(entry.target, out Scene targetScene) || targetScene == scene ||
-                        EditorSceneManager.IsPreviewScene(targetScene))
+                        EditorSceneManager.IsPreviewScene(targetScene) || !GUID.TryParse(entry.guid, out GUID guid))
                     {
                         continue;
                     }
 
-                    GuidRegistry destination = GetOrCreateRegistry(targetScene);
-                    int index = FindIndexOf(destination.entries, entry.guid);
-                    Object held = index >= 0 ? destination.entries[index].target : null;
-                    if (held && held != entry.target)
+                    if (Put(GetOrCreateRegistry(targetScene), guid, entry.target) == PutResult.Refused)
                     {
                         Debug.LogWarning(
                             $"[GuidRegistry] '{entry.label}' moved to scene '{targetScene.name}', which already uses " +
@@ -197,37 +200,8 @@ namespace EmreeDev.UnityGuidReference.Editor
                         continue;
                     }
 
-                    RecordUndo(source);
-                    RecordUndo(destination);
-                    source.entries.RemoveAt(i);
-
-                    // The hierarchy path may have changed. An orphan for the GUID is taken over.
-                    entry.label = GetLabel(entry.target);
-                    if (index >= 0)
-                    {
-                        destination.entries[index] = entry;
-                    }
-                    else
-                    {
-                        destination.entries.Insert(FindInsertIndex(destination.entries, entry.guid), entry);
-                    }
-
-                    if (!changed.Contains(destination))
-                    {
-                        changed.Add(destination);
-                    }
-
-                    if (!changed.Contains(source))
-                    {
-                        changed.Add(source);
-                    }
+                    Remove(source, guid, entry.target);
                 }
-            }
-
-            if (changed.Count > 0)
-            {
-                Undo.FlushUndoRecordObjects();
-                GuidLookup.Refresh(changed);
             }
         }
 
@@ -286,56 +260,123 @@ namespace EmreeDev.UnityGuidReference.Editor
             SceneManager.MoveGameObjectToScene(go, scene);
             registry = go.AddComponent<GuidRegistry>();
             Undo.RegisterCreatedObjectUndo(go, "Create GUID Registry");
+
+            // That ended the recording of the registries the open scope changed, which can still change.
+            foreach (GuidRegistry edited in Edited)
+            {
+                Undo.RecordObject(edited, "Edit GUIDs");
+            }
+
             return registry;
         }
 
-        internal static void AddEntry(GuidRegistry registry, GUID guid, Object target)
+        /// <summary>
+        ///     Opens a scope for changes to registries' entries. When the outermost one ends, they're flushed to Undo and
+        ///     refreshed in the lookup together; until then, the lookup answers as before the scope.
+        /// </summary>
+        /// <param name="registry">A registry that is about to change, or null.</param>
+        /// <param name="undo">False for a repair, which isn't recorded for Undo.</param>
+        internal static EditScope Edit(GuidRegistry registry = null, bool undo = true)
         {
-            RequireEditing();
+            if (registry && !Edited.Contains(registry))
+            {
+                RequireEditing();
+                if (undo)
+                {
+                    Undo.RecordObject(registry, "Edit GUIDs");
+                }
+
+                Edited.Add(registry);
+            }
+
+            _editDepth++;
+            return default;
+        }
+
+        internal readonly struct EditScope : IDisposable
+        {
+            public void Dispose()
+            {
+                if (--_editDepth > 0 || Edited.Count == 0)
+                {
+                    return;
+                }
+
+                GuidRegistry[] edited = Edited.ToArray();
+                Edited.Clear();
+                Undo.FlushUndoRecordObjects();
+                GuidLookup.Refresh(edited);
+            }
+        }
+
+        internal enum PutResult
+        {
+            Added,
+            TookOrphan,
+
+            /// <summary>The registry already lists the GUID for the target, so nothing changed.</summary>
+            AlreadyListed,
+
+            /// <summary>Another live object holds the GUID, so nothing changed.</summary>
+            Refused
+        }
+
+        /// <summary>
+        ///     Lists <paramref name="guid" /> for <paramref name="target" />, a GUID target in the registry's scene, in place
+        ///     of an orphan that holds it.
+        /// </summary>
+        internal static PutResult Put(GuidRegistry registry, GUID guid, Object target)
+        {
             if (!SceneObjects.TryGetScene(target, out Scene targetScene) || targetScene != registry.gameObject.scene)
             {
                 throw new ArgumentException("The target must be a GameObject or component in the registry's scene.",
                     nameof(target));
             }
 
+            List<GuidRegistry.Entry> entries = registry.entries;
             GuidRegistry.Entry entry = CreateEntry(guid, target);
-            RecordUndo(registry);
-            registry.entries.Insert(FindInsertIndex(registry.entries, entry.guid), entry);
-            Changed(registry);
-        }
-
-        internal static bool RemoveEntry(GuidRegistry registry, GUID guid)
-        {
-            RequireEditing();
-            int index = FindIndexOf(registry.entries, guid.ToString());
-            if (index < 0)
+            if (Find(entries, entry.guid, target) >= 0)
             {
-                return false;
+                return PutResult.AlreadyListed;
             }
 
-            RecordUndo(registry);
-            registry.entries.RemoveAt(index);
-            Changed(registry);
-            return true;
+            int index = FindFirst(entries, entry.guid);
+            int orphan = -1;
+            for (int i = index; i < entries.Count && entries[i].guid == entry.guid; i++)
+            {
+                if (entries[i].target)
+                {
+                    return PutResult.Refused;
+                }
+
+                orphan = i;
+            }
+
+            using EditScope scope = Edit(registry);
+            if (orphan >= 0)
+            {
+                entries[orphan] = entry;
+                return PutResult.TookOrphan;
+            }
+
+            entries.Insert(index, entry);
+            return PutResult.Added;
         }
 
         /// <summary>
-        ///     Points the orphan entry for <paramref name="guid" /> at <paramref name="target" />, a GUID target in the
-        ///     registry's scene, and writes its label again. False if the registry has no orphan for that GUID.
+        ///     Removes the entry that lists <paramref name="guid" /> for <paramref name="target" />, or for null, an orphan's.
         /// </summary>
-        internal static bool Reclaim(GuidRegistry registry, GUID guid, Object target)
+        /// <returns>False if there is no such entry.</returns>
+        internal static bool Remove(GuidRegistry registry, GUID guid, Object target)
         {
-            RequireEditing();
-            string guidText = guid.ToString();
-            int index = registry.entries.FindIndex(entry => entry.guid == guidText && !entry.target);
+            int index = Find(registry.entries, guid.ToString(), target);
             if (index < 0)
             {
                 return false;
             }
 
-            RecordUndo(registry);
-            registry.entries[index] = CreateEntry(guid, target);
-            Changed(registry);
+            using EditScope scope = Edit(registry);
+            registry.entries.RemoveAt(index);
             return true;
         }
 
@@ -364,29 +405,28 @@ namespace EmreeDev.UnityGuidReference.Editor
             registry.enabled = true;
         }
 
-        private static void RecordUndo(GuidRegistry registry)
+        /// <summary>
+        ///     The index of the entry that lists <paramref name="guid" /> for <paramref name="target" /> (an orphan's for
+        ///     null), or -1.
+        /// </summary>
+        internal static int Find(List<GuidRegistry.Entry> entries, string guid, Object target)
         {
-            Undo.RecordObject(registry, "Edit GUIDs");
-        }
+            for (int i = FindFirst(entries, guid); i < entries.Count && entries[i].guid == guid; i++)
+            {
+                if (entries[i].target == target)
+                {
+                    return i;
+                }
+            }
 
-        private static void Changed(GuidRegistry registry)
-        {
-            Undo.FlushUndoRecordObjects();
-            GuidLookup.Refresh(registry);
+            return -1;
         }
 
         /// <summary>
-        ///     The index of the entry for <paramref name="guidText" />, or -1 if not found.
+        ///     The index of the first entry for <paramref name="guid" />, or the one to insert it at. Entries of equal GUIDs
+        ///     are next to each other.
         /// </summary>
-        private static int FindIndexOf(List<GuidRegistry.Entry> entries, string guidText)
-        {
-            return entries.FindIndex(entry => entry.guid == guidText);
-        }
-
-        /// <summary>
-        ///     Find the sorted index to insert `guid` into.
-        /// </summary>
-        private static int FindInsertIndex(List<GuidRegistry.Entry> entries, string guid)
+        private static int FindFirst(List<GuidRegistry.Entry> entries, string guid)
         {
             int low = 0;
             int high = entries.Count;

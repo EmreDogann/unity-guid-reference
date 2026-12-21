@@ -89,7 +89,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         protected static GUID AddMergedGuid(Scene scene, Object target)
         {
             GUID merged = Parse(MergedGuidText);
-            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(scene), merged, target);
+            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(scene), merged, target);
             return merged;
         }
 
@@ -103,7 +103,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         internal static void AddOrphan(GuidRegistry registry, GUID guid)
         {
             GameObject doomed = CreateGameObject(registry.gameObject.scene, "Doomed");
-            GuidRegistryUtility.AddEntry(registry, guid, doomed);
+            GuidRegistryUtility.Put(registry, guid, doomed);
             Object.DestroyImmediate(doomed);
         }
 

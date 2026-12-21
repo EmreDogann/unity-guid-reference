@@ -80,10 +80,13 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return true;
             }
 
-            first.entries.AddRange(registry.entries);
+            using (GuidRegistryUtility.Edit(first, undo: false))
+            {
+                first.entries.AddRange(registry.entries);
+                RepairMerge(first);
+            }
+
             registry.entries = new List<GuidRegistry.Entry>();
-            RepairMerge(first);
-            GuidLookup.Refresh(first);
             FoldedRegistries.Add(registry);
             DeferredFinish.Request();
             return false;
@@ -137,9 +140,14 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             // "Save As" case: the new file has no asset GUID until it is written.
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
-            if (registry && ClearIfCopy(registry) is { } lostGuids)
+            if (registry && AdoptScene(registry))
             {
-                GuidLookup.Refresh(registry);
+                HashSet<string> lostGuids;
+                using (GuidRegistryUtility.Edit(registry, undo: false))
+                {
+                    lostGuids = TakeGuids(registry);
+                }
+
                 FinishCopy(scene, lostGuids);
             }
         }
@@ -189,26 +197,36 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Checks the registry against its scene's asset GUID, and empties it if the scene is a copy.
+        ///     Empties the registry if its scene is a copy.
         /// </summary>
         /// <returns>The GUIDs a copy lost, or null if the scene isn't a copy.</returns>
         private static HashSet<string> ClearIfCopy(GuidRegistry registry)
         {
+            return AdoptScene(registry) ? TakeGuids(registry) : null;
+        }
+
+        /// <summary>
+        ///     Stores the scene's asset GUID in the registry.
+        /// </summary>
+        /// <returns>Whether the scene is a copy: the scene stored before still exists.</returns>
+        private static bool AdoptScene(GuidRegistry registry)
+        {
             string sceneGuid = AssetDatabase.AssetPathToGUID(registry.gameObject.scene.path);
             if (string.IsNullOrEmpty(sceneGuid) || registry.sceneGuid == sceneGuid)
             {
-                return null;
+                return false;
             }
 
-            HashSet<string> lostGuids = null;
-            if (SceneExists(registry.sceneGuid))
-            {
-                lostGuids = new HashSet<string>(registry.entries.Select(entry => entry.guid), StringComparer.Ordinal);
-                registry.entries = new List<GuidRegistry.Entry>();
-            }
-
+            bool copy = SceneExists(registry.sceneGuid);
             registry.sceneGuid = sceneGuid;
-            return lostGuids;
+            return copy;
+        }
+
+        private static HashSet<string> TakeGuids(GuidRegistry registry)
+        {
+            var guids = new HashSet<string>(registry.entries.Select(entry => entry.guid), StringComparer.Ordinal);
+            registry.entries = new List<GuidRegistry.Entry>();
+            return guids;
         }
 
         private static bool SceneExists(string sceneGuid)
