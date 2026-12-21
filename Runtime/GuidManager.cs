@@ -80,6 +80,31 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
+        ///     Resolves <paramref name="guid" /> like <see cref="ResolveGuid(GUID, Type)" />. If it resolves to a
+        ///     <paramref name="type" />, <paramref name="onUnregistered" /> is triggered once when the GUID stops resolving.
+        /// </summary>
+        public static Object ResolveGuid(GUID guid, Type type, Action onUnregistered)
+        {
+            if (type == null)
+            {
+                throw new ArgumentNullException(nameof(type));
+            }
+
+            if (!GuidLookup.TryResolve(guid, out Object target))
+            {
+                return null;
+            }
+
+            Object result = As(target, type);
+            if (result is not null && onUnregistered != null)
+            {
+                GuidLookup.AddUnregisteredCallback(guid, target, onUnregistered);
+            }
+
+            return result;
+        }
+
+        /// <summary>
         ///     Stops <paramref name="onUnregistered" /> from being called.
         /// </summary>
         public static void RemoveUnregisteredCallback(GUID guid, Action onUnregistered)

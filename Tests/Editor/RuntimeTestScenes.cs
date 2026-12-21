@@ -63,6 +63,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistryUtility.AddEntry(registry, RuntimeTestData.OrphanGuid, orphanTarget);
             Object.DestroyImmediate(orphanTarget);
 
+            var holder = new GameObject(RuntimeTestData.HolderName).AddComponent<GuidReferenceHolder>();
+            holder.gameObjectRef = new GuidReference(RuntimeTestData.PlainGuid);
+            holder.colliderRef = new GuidReference<BoxCollider>(RuntimeTestData.ColliderGuid);
+
             EditorSceneManager.SaveScene(scene, RuntimeTestData.ScenePath);
             Undo.ClearAll();
 

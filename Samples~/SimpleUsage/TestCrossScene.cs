@@ -1,4 +1,5 @@
-﻿using UnityEngine;
+﻿using EmreeDev.UnityGuidReference;
+using UnityEngine;
 using UnityEngine.Profiling;
 
 public class TestCrossScene : MonoBehaviour
@@ -9,7 +10,7 @@ public class TestCrossScene : MonoBehaviour
     private void Update()
     {
         // Simple example looking for our reference and spinning both if we get one.
-        // due to caching, this only causes a dictionary lookup the first time we call it, so you can comfortably poll.
+        // The reference caches its target.
         if (gameObjectRef.GameObject)
         {
             gameObjectRef.GameObject.transform.Rotate(Vector3.up, 10.0f * Time.deltaTime, Space.World);

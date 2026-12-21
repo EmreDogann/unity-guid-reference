@@ -15,6 +15,9 @@ namespace EmreeDev.UnityGuidReference.Tests
         public const string CrateName = "Crate";
         public const string LidName = "Lid";
 
+        /// <summary>A <see cref="GuidReferenceHolder" /> that references Plain and its collider.</summary>
+        public const string HolderName = "Holder";
+
         // Not in sorted order on purpose: the registry sorts them.
         public static readonly GUID PlainGuid = Parse("a1000000000000000000000000000001");
         public static readonly GUID ColliderGuid = Parse("0b000000000000000000000000000002");
