@@ -1,0 +1,200 @@
+using System.Collections;
+using System.IO;
+using System.Linq;
+using System.Text.RegularExpressions;
+using EmreeDev.UnityGuidReference.Editor;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
+
+namespace EmreeDev.UnityGuidReference.Tests
+{
+    /// <summary>
+    ///     The rows of the design doc's registry prototype table, checked against the real code. Two rows have their
+    ///     own tests: prefab actions (<see cref="GuidCreationTests.Guids_SurvivePrefabAction" />) and scene moves
+    ///     (<see cref="GuidSceneMoveTests.MovedTarget_TakesItsGuidsAlong_InTheMovesUndoStep" />).
+    /// </summary>
+    public class PrototypeTableTests : GuidTestFixture
+    {
+        public enum DeletedTarget
+        {
+            GameObject,
+            BuiltInComponent,
+            ScriptComponent
+        }
+
+        [Test]
+        public void SevenKindsOfTarget_SurviveSaveAndReopen()
+        {
+            Scene scene = CreateScene();
+            var crateRoot = new GameObject("Crate");
+            var lid = new GameObject("Lid");
+            lid.transform.SetParent(crateRoot.transform);
+            lid.AddComponent<GuidReferenceHolder>();
+            GameObject crate = InstantiatePrefab(CreatePrefabAsset(crateRoot, "Crate"), scene);
+            GameObject plain = CreateGameObject(scene, "Plain");
+            plain.AddComponent<BoxCollider>();
+            plain.AddComponent<GuidReferenceHolder>();
+            CreateGameObject(scene, "Inactive").SetActive(false);
+
+            GUID[] guids = GetSevenTargets(scene).Select(CreateGuid).ToArray();
+            scene = SaveAndReopen(scene);
+
+            Object[] reopened = GetSevenTargets(scene);
+            for (int i = 0; i < guids.Length; i++)
+            {
+                Assert.AreEqual(reopened[i], GuidManager.ResolveGuid(guids[i]), $"Target {i} ({reopened[i]}) was lost.");
+            }
+        }
+
+        /// <summary>An instance root and child, a built-in and two script components, a plain and an inactive object.</summary>
+        private static Object[] GetSevenTargets(Scene scene)
+        {
+            GameObject crate = FindRoot(scene, "Crate");
+            GameObject lid = crate.transform.GetChild(0).gameObject;
+            GameObject plain = FindRoot(scene, "Plain");
+            return new Object[]
+            {
+                crate, lid, lid.GetComponent<GuidReferenceHolder>(), plain, plain.GetComponent<BoxCollider>(),
+                plain.GetComponent<GuidReferenceHolder>(), FindRoot(scene, "Inactive")
+            };
+        }
+
+        [Test]
+        public void AssignAcrossTwoScenes_DirtiesBoth_AndOneUndoCleansBoth()
+        {
+            Scene owner = CreateScene("Owner");
+            var holder = CreateGameObject(owner, "Holder").AddComponent<GuidReferenceHolder>();
+            Scene targets = CreateScene("Targets", true);
+            GameObject cube = CreateGameObject(targets, "Cube");
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+            Undo.IncrementCurrentGroup();
+            SerializedProperty property = new SerializedObject(holder).FindProperty(nameof(GuidReferenceHolder.gameObjectRef));
+            Assert.IsTrue(GuidReferenceUtility.TryCreateAndAssign(property, cube, out string reason), reason);
+            Assert.IsTrue(owner.isDirty, "The referencing scene isn't dirty.");
+            Assert.IsTrue(targets.isDirty, "The target's scene isn't dirty.");
+
+            Undo.PerformUndo();
+            Assert.IsFalse(owner.isDirty, "Undo left the referencing scene dirty.");
+            Assert.IsFalse(targets.isDirty, "Undo left the target's scene dirty.");
+        }
+
+        [UnityTest]
+        public IEnumerator DeletedTarget_ComesBackWithUndo([Values] DeletedTarget kind)
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene, "Target");
+            Object target = kind switch
+            {
+                DeletedTarget.BuiltInComponent => go.AddComponent<BoxCollider>(),
+                DeletedTarget.ScriptComponent => go.AddComponent<GuidReferenceHolder>(),
+                _ => go
+            };
+            System.Type type = target.GetType();
+            GUID guid = CreateGuid(target);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(target);
+            yield return null;
+            Assert.IsFalse(GuidManager.ResolveGuid(guid), "The deleted target still resolves.");
+
+            Undo.PerformUndo();
+            AssertResolvesToRestored(scene, guid, type, "after the undo");
+
+            Undo.PerformRedo();
+            Assert.IsFalse(GuidManager.ResolveGuid(guid), "The target still resolves after the redo.");
+
+            Undo.PerformUndo();
+            AssertResolvesToRestored(scene, guid, type, "after the second undo");
+
+            yield return null;
+            CollectionAssert.AreEqual(new[] { 1 }, DeleteWarnings, "Only the delete warns, not its undo and redo.");
+        }
+
+        private static void AssertResolvesToRestored(Scene scene, GUID guid, System.Type type, string when)
+        {
+            GameObject go = FindRoot(scene, "Target");
+            Object restored = type == typeof(GameObject) ? go : go.GetComponent(type);
+            Object resolved = GuidManager.ResolveGuid(guid);
+            Assert.IsTrue(resolved, $"The GUID doesn't resolve {when}.");
+            Assert.AreEqual(restored, resolved, $"The GUID resolves to the wrong object {when}.");
+            CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(restored));
+        }
+
+        [UnityTest]
+        public IEnumerator RemovedFromAnInstance_RevertLeavesAnOrphan_OnlyUndoRestoresIt([Values] bool child)
+        {
+            Scene scene = CreateScene();
+            var crateRoot = new GameObject("Crate");
+            new GameObject("Lid").transform.SetParent(crateRoot.transform);
+            crateRoot.transform.GetChild(0).gameObject.AddComponent<BoxCollider>();
+            GameObject crate = InstantiatePrefab(CreatePrefabAsset(crateRoot, "Crate"), scene);
+            GUID guid = CreateGuid(GetLidTarget(crate, child));
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(GetLidTarget(crate, child));
+            yield return null;
+            RevertInstance(crate);
+            yield return null;
+
+            Object reverted = GetLidTarget(crate, child);
+            Assert.IsTrue(reverted, "The revert didn't restore the target.");
+            Assert.IsFalse(GetEntry(scene, guid).target, "The entry should stay an orphan after the revert.");
+            Assert.IsFalse(GuidManager.ResolveGuid(guid), "The orphaned GUID resolves.");
+            CollectionAssert.IsEmpty(GuidUtility.GetGuids(reverted), "The reverted object took the GUID by itself.");
+
+            // The revert, then the removal.
+            Undo.PerformUndo();
+            Undo.PerformUndo();
+            Object restored = GetLidTarget(crate, child);
+            Assert.IsTrue(GuidManager.ResolveGuid(guid), "Undo didn't bring the GUID back.");
+            Assert.AreEqual(restored, GuidManager.ResolveGuid(guid));
+        }
+
+        private static Object GetLidTarget(GameObject crate, bool child)
+        {
+            Transform lid = crate.transform.Find("Lid");
+            if (!lid)
+            {
+                return null;
+            }
+
+            return child ? lid.gameObject : lid.GetComponent<BoxCollider>();
+        }
+
+        [Test]
+        public void RegistryFile_HasOneLinePerField()
+        {
+            Scene scene = CreateScene();
+            GameObject plain = CreateGameObject(scene, "Plain");
+            CreateGuid(plain);
+            CreateGuid(plain.AddComponent<BoxCollider>());
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+
+            string[] lines = File.ReadAllLines(scene.path);
+            int start = System.Array.IndexOf(lines, "  entries:");
+            Assert.GreaterOrEqual(start, 0, "The scene has no registry entries.");
+            string[] entryLines = lines.Skip(start + 1).TakeWhile(line => line.StartsWith("  - ") || line.StartsWith("    ")).ToArray();
+
+            Assert.AreEqual(8, entryLines.Length, string.Join("\n", entryLines));
+            var expected = new[]
+            {
+                new Regex(@"^  - guid: [0-9a-f]{32}$"),
+                new Regex(@"^    target: \{fileID: \d+\}$"),
+                new Regex(@"^    typeName: [\w.]+$"),
+                new Regex(@"^    label: .+$")
+            };
+            for (int i = 0; i < entryLines.Length; i++)
+            {
+                StringAssert.IsMatch(expected[i % 4].ToString(), entryLines[i]);
+            }
+        }
+    }
+}

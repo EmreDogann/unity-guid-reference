@@ -19,8 +19,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         static GuidRegistryUtility()
         {
-            // Undo and redo write a registry's entries back in place. The registry flags itself when that happens.
-            Undo.undoRedoEvent += (in UndoRedoInfo _) => RefreshDeserialized();
+            Undo.undoRedoEvent += (in UndoRedoInfo _) => RefreshAfterUndo();
 
             // Clear any playmode state before going back into edit mode.
             EditorApplication.playModeStateChanged += state =>
@@ -34,7 +33,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             // A registry is never inactive, so the scene file can't hold one that doesn't register.
             EditorSceneManager.sceneSaving += (scene, _) => Activate(FindRegistry(scene));
 
-            // A target moved to another scene takes its GUIDs along, in the move's Undo step.
+            // Scene moves take GUIDs along, and deletes are warned about.
             ObjectChangeEvents.changesPublished += OnChangesPublished;
         }
 
@@ -66,14 +65,15 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Refreshes the registries that Unity wrote serialized data into.
+        ///     Refreshes the registries an undo or redo wrote into, brought targets back to, or destroyed targets of.
         /// </summary>
-        private static void RefreshDeserialized()
+        private static void RefreshAfterUndo()
         {
             List<GuidRegistry> changed = null;
             foreach (GuidRegistry registry in GuidLookup.Registries)
             {
-                if (registry.Deserialized)
+                // Not short-circuited: the targets are rebound even if the registry was written.
+                if (registry.Deserialized | RebindRestoredTargets(registry) | IsIndexStale(registry))
                 {
                     (changed ??= new List<GuidRegistry>()).Add(registry);
                 }
@@ -85,6 +85,101 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
+        /// <summary>
+        ///     Points entries at the objects an undo restored. A restored script component is a new C# object with the
+        ///     old entity ID, while the entry still holds the destroyed one.
+        /// </summary>
+        /// <returns>True if any entry changed.</returns>
+        private static bool RebindRestoredTargets(GuidRegistry registry)
+        {
+            bool rebound = false;
+            List<GuidRegistry.Entry> entries = registry.entries;
+            for (int i = 0; i < entries.Count; i++)
+            {
+                GuidRegistry.Entry entry = entries[i];
+
+                // A missing reference is null; a destroyed one is a C# object that compares equal to null.
+                if (entry.target || ReferenceEquals(entry.target, null))
+                {
+                    continue;
+                }
+
+                Object restored = EditorUtility.EntityIdToObject(entry.target.GetEntityId());
+                if (restored)
+                {
+                    // The saved data doesn't change: it already refers to this object.
+                    entry.target = restored;
+                    entries[i] = entry;
+                    rebound = true;
+                }
+            }
+
+            return rebound;
+        }
+
+        /// <summary>
+        ///     Whether, in Edit Mode, the registry's index lists a destroyed target or leaves out a live one.
+        /// </summary>
+        private static bool IsIndexStale(GuidRegistry registry)
+        {
+            if (Application.isPlaying)
+            {
+                return false;
+            }
+
+            foreach (KeyValuePair<GUID, Object> pair in registry.Index)
+            {
+                if (!pair.Value)
+                {
+                    return true;
+                }
+            }
+
+            foreach (GuidRegistry.Entry entry in registry.Entries)
+            {
+                if (entry.target && GUID.TryParse(entry.guid, out GUID guid) && !registry.Index.Contains(guid))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
+        /// <summary>
+        ///     Drops destroyed targets from the indexes of the loaded registries, so their GUIDs stop resolving. Their
+        ///     entries stay as orphans.
+        /// </summary>
+        /// <returns>The number of GUIDs dropped.</returns>
+        internal static int DropDestroyedTargets()
+        {
+            int dropped = 0;
+            List<GuidRegistry> changed = null;
+            foreach (GuidRegistry registry in GuidLookup.Registries)
+            {
+                int before = dropped;
+                foreach (KeyValuePair<GUID, Object> pair in registry.Index)
+                {
+                    if (!pair.Value)
+                    {
+                        dropped++;
+                    }
+                }
+
+                if (dropped > before)
+                {
+                    (changed ??= new List<GuidRegistry>()).Add(registry);
+                }
+            }
+
+            if (changed != null)
+            {
+                GuidLookup.Refresh(changed);
+            }
+
+            return dropped;
+        }
+
         private static void OnChangesPublished(ref ObjectChangeEventStream stream)
         {
             // Before MoveStrayEntries records the registries for Undo.
@@ -94,19 +189,33 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
+            bool moved = false;
+            bool destroyed = false;
             for (int i = 0; i < stream.length; i++)
             {
-                if (stream.GetEventType(i) != ObjectChangeKind.ChangeGameObjectParent)
+                switch (stream.GetEventType(i))
                 {
-                    continue;
+                    case ObjectChangeKind.ChangeGameObjectParent:
+                        stream.GetChangeGameObjectParentEvent(i, out ChangeGameObjectParentEventArgs args);
+                        moved |= args.previousScene != args.newScene;
+                        break;
+                    // A delete, Remove Component, or a prefab revert that removes added objects.
+                    case ObjectChangeKind.DestroyGameObjectHierarchy:
+                    case ObjectChangeKind.ChangeGameObjectStructure:
+                    case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
+                        destroyed = true;
+                        break;
                 }
+            }
 
-                stream.GetChangeGameObjectParentEvent(i, out ChangeGameObjectParentEventArgs args);
-                if (args.previousScene != args.newScene)
-                {
-                    MoveStrayEntries();
-                    return;
-                }
+            if (moved)
+            {
+                MoveStrayEntries();
+            }
+
+            if (destroyed)
+            {
+                GuidDeleteWarning.Warn(DropDestroyedTargets());
             }
         }
 

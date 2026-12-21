@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using EmreeDev.UnityGuidReference.Editor;
@@ -22,11 +23,26 @@ namespace EmreeDev.UnityGuidReference.Tests
     {
         protected const string TempFolder = "Assets/__GuidTests";
 
+        /// <summary>The counts of every delete warning since the test started.</summary>
+        protected static readonly List<int> DeleteWarnings = new List<int>();
+
+        /// <summary>The answer the delete warning gets: true to undo.</summary>
+        protected static bool UndoOnDeleteWarning;
+
         [SetUp]
         public void SetUpTempFolder()
         {
             DeleteTempFolder();
             AssetDatabase.CreateFolder("Assets", "__GuidTests");
+
+            // A modal dialog would stop the test run.
+            DeleteWarnings.Clear();
+            UndoOnDeleteWarning = false;
+            GuidDeleteWarning.Ask = count =>
+            {
+                DeleteWarnings.Add(count);
+                return UndoOnDeleteWarning;
+            };
         }
 
         [TearDown]
@@ -37,6 +53,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             Undo.ClearAll();
             DeleteTempFolder();
+
+            // Shows the dialog again.
+            GuidDeleteWarning.Discard();
+            GuidDeleteWarning.Ask = null;
         }
 
         private static void DeleteTempFolder()
