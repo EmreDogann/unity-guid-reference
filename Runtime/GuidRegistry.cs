@@ -60,13 +60,6 @@ namespace EmreeDev.UnityGuidReference
         [NonSerialized]
         internal readonly GuidIndex Index = new GuidIndex();
 
-        /// <summary>
-        ///     At runtime, this registry's GUIDs that another live object already held, mapped to the new GUIDs their
-        ///     objects got in the transient index.
-        /// </summary>
-        [NonSerialized]
-        internal readonly Dictionary<GUID, GUID> Remapped = new Dictionary<GUID, GUID>();
-
         private void Awake()
         {
             if (!Application.isPlaying)

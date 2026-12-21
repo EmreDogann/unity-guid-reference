@@ -113,7 +113,7 @@
     flex-shrink: 0;
 }
 
-.guid-popup__remove:hover > .guid-popup__icon,
+.guid-popup__remove:enabled:hover > .guid-popup__icon,
 .guid-popup__remove--confirm > .guid-popup__icon {
     --unity-image-tint-color: var(--guid-popup-remove-color);
 }

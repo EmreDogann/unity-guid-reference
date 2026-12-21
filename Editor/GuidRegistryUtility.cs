@@ -43,6 +43,22 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static int Version { get; private set; }
 
         /// <summary>
+        ///     Whether scene registries can change: not playing, and not about to.
+        /// </summary>
+        internal static bool IsEditing => !Application.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        /// <summary>
+        ///     Throws while playing, when scene registries are read-only.
+        /// </summary>
+        private static void RequireEditing()
+        {
+            if (!IsEditing)
+            {
+                throw new InvalidOperationException("Scene registries are read-only while playing.");
+            }
+        }
+
+        /// <summary>
         ///     Records a change to <paramref name="registry" />, and refreshes its registrations in the lookup.
         /// </summary>
         internal static void MarkChanged(GuidRegistry registry)
@@ -69,6 +85,11 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         private static void RefreshAfterUndo()
         {
+            if (!IsEditing)
+            {
+                return;
+            }
+
             List<GuidRegistry> changed = null;
             foreach (GuidRegistry registry in GuidLookup.Registries)
             {
@@ -118,15 +139,10 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Whether, in Edit Mode, the registry's index lists a destroyed target or leaves out a live one.
+        ///     Whether the registry's index lists a destroyed target or leaves out a live one.
         /// </summary>
         private static bool IsIndexStale(GuidRegistry registry)
         {
-            if (Application.isPlaying)
-            {
-                return false;
-            }
-
             foreach (KeyValuePair<GUID, Object> pair in registry.Index)
             {
                 if (!pair.Value)
@@ -184,7 +200,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             // Before MoveStrayEntries records the registries for Undo.
             GuidHierarchyDrop.Restore();
-            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            if (!IsEditing)
             {
                 return;
             }
@@ -225,6 +241,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static void MoveStrayEntries()
         {
+            RequireEditing();
             var changed = new List<GuidRegistry>();
 
             // A copy, because GetOrCreateRegistry adds to the lookup's registries.
@@ -324,6 +341,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         internal static GuidRegistry GetOrCreateRegistry(Scene scene)
         {
+            RequireEditing();
             if (!scene.IsValid() || !scene.isLoaded)
             {
                 throw new ArgumentException("The scene must be loaded.", nameof(scene));
@@ -350,6 +368,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         internal static void AddEntry(GuidRegistry registry, GUID guid, Object target)
         {
+            RequireEditing();
             if (!SceneObjects.TryGetScene(target, out Scene targetScene) || targetScene != registry.gameObject.scene)
             {
                 throw new ArgumentException("The target must be a GameObject or component in the registry's scene.",
@@ -364,6 +383,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         internal static bool RemoveEntry(GuidRegistry registry, GUID guid)
         {
+            RequireEditing();
             int index = FindIndexOf(registry.entries, guid.ToString());
             if (index < 0)
             {
@@ -382,6 +402,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static bool Reclaim(GuidRegistry registry, GUID guid, Object target)
         {
+            RequireEditing();
             string guidText = guid.ToString();
             int index = registry.entries.FindIndex(entry => entry.guid == guidText && !entry.target);
             if (index < 0)

@@ -40,7 +40,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static DragAndDropVisualMode OnHierarchyDrop(EntityId dropTarget, HierarchyDropFlags flags,
             Transform parent, bool perform)
         {
-            if (!perform || EditorApplication.isPlayingOrWillChangePlaymode)
+            if (!perform || !GuidRegistryUtility.IsEditing)
             {
                 return DragAndDropVisualMode.None;
             }

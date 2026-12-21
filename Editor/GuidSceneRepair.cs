@@ -70,12 +70,15 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             var paths = new List<string>(PendingSaves);
             PendingSaves.Clear();
+            if (!GuidRegistryUtility.IsEditing)
+            {
+                return;
+            }
 
             foreach (string path in paths)
             {
                 Scene scene = SceneManager.GetSceneByPath(path);
-                if (scene.IsValid() && scene is { isLoaded: true, isDirty: true } &&
-                    !EditorApplication.isPlayingOrWillChangePlaymode)
+                if (scene.IsValid() && scene is { isLoaded: true, isDirty: true })
                 {
                     EditorSceneManager.SaveScene(scene);
                 }
@@ -96,7 +99,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         private static bool Repair(Scene scene)
         {
-            if (EditorApplication.isPlayingOrWillChangePlaymode)
+            if (!GuidRegistryUtility.IsEditing)
             {
                 return false;
             }

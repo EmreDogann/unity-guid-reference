@@ -74,6 +74,12 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
+            // While playing, the GUID isn't saved, so the object doesn't have to be either.
+            if (Application.isPlaying)
+            {
+                return true;
+            }
+
             if (((target.hideFlags | go.hideFlags) & HideFlags.DontSaveInEditor) != 0)
             {
                 reason = DontSaveMessage;
@@ -97,9 +103,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Try to create the object's GUID: either its main GUID if it has one, otherwise its deterministic GUID, written to its scene's
-        ///     registry. An orphan that holds that GUID is taken back, so creating a GUID again for the same object, or
-        ///     for one that a prefab revert restored, gives the same value.
+        ///     Gives the object a GUID if it has none: its deterministic one, written to its scene's registry (taking back
+        ///     an orphan that holds it). While playing, it's a random one that lasts until Play Mode ends.
         /// </summary>
         internal static bool TryCreateGuid(Object obj, out GUID guid, out string reason)
         {
@@ -111,6 +116,12 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             if (TryGetMainGuid(target, out guid))
             {
+                return true;
+            }
+
+            if (Application.isPlaying)
+            {
+                guid = GuidManager.Register(target);
                 return true;
             }
 
@@ -156,16 +167,30 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Removes one of the object's GUIDs from its scene's registry.
+        ///     Whether the GUID can be removed now: while playing, scene GUIDs can't.
+        /// </summary>
+        internal static bool CanRemoveGuid(GUID guid)
+        {
+            return !Application.isPlaying || GuidLookup.IsTransient(guid);
+        }
+
+        /// <summary>
+        ///     Removes one of the object's GUIDs from its scene's registry, or while playing, from the transient index.
         /// </summary>
         /// <returns>
-        ///     False if that registry doesn't hold the GUID for the object, so a GUID of another object is never removed.
+        ///     False if <see cref="CanRemoveGuid" /> doesn't allow it, or the GUID isn't stored there for this object.
         /// </returns>
         internal static bool RemoveGuid(Object obj, GUID guid)
         {
-            if (!SceneObjects.GetGuidTarget(obj, out Object target, out GameObject go) || !GuidLookup.ResolvesTo(guid, target))
+            if (!SceneObjects.GetGuidTarget(obj, out Object target, out GameObject go) ||
+                !GuidLookup.ResolvesTo(guid, target) || !CanRemoveGuid(guid))
             {
                 return false;
+            }
+
+            if (Application.isPlaying)
+            {
+                return GuidLookup.Unregister(guid);
             }
 
             // The GUID can resolve through another scene's registry while this one lists it for another object.
@@ -175,7 +200,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Removes every GUID of the object.
+        ///     Removes every GUID of the object that <see cref="CanRemoveGuid" /> allows.
         /// </summary>
         /// <returns>
         ///     The number of guids removed.

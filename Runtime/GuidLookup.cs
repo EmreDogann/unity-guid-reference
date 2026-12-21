@@ -70,7 +70,8 @@ namespace EmreeDev.UnityGuidReference
                 RegistryList.Add(registry);
             }
 
-            int invalid = BuildIndex(registry, out int heldByScenes, out Object holder);
+            int invalid = registry.Index.Build(registry.entries);
+            (int heldByScenes, Object holder) = Application.isPlaying ? RemapDuplicates(registry) : default;
             if (added)
             {
                 Warn(registry, invalid, heldByScenes, holder);
@@ -80,59 +81,42 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Builds the registry's index. At runtime, a duplicate GUID that already resolves to an object is
-        ///     remapped to a new GUID in the transient index. <paramref name="heldByScenes" /> and
-        ///     <paramref name="holder" /> cover only those another scene holds, the ones worth a warning.
+        ///     Gives each of the registry's GUIDs that already resolves to another object a new GUID in the transient index.
         /// </summary>
-        /// <returns>The number of entries that have no valid GUID.</returns>
-        private static int BuildIndex(GuidRegistry registry, out int heldByScenes, out Object holder)
+        /// <returns>How many of them another scene holds, the ones worth a warning, and the first object that holds one.</returns>
+        private static (int HeldByScenes, Object Holder) RemapDuplicates(GuidRegistry registry)
         {
-            int invalid = registry.Index.Build(registry.entries);
-            heldByScenes = 0;
-            holder = null;
-            if (!Application.isPlaying)
-            {
-                return invalid;
-            }
-
+            int heldByScenes = 0;
+            Object holder = null;
             List<(GUID Guid, Object Target)> duplicates = null;
             foreach (KeyValuePair<GUID, Object> pair in registry.Index)
             {
-                Object target = pair.Value;
                 // A duplicate registry is added onto the end of the registry list, so TryResolve will always check
                 // every other registry for a pre-existing guid first.
-                if (TryResolve(pair.Key, out Object resolved) && !ReferenceEquals(resolved, target))
+                if (!TryResolve(pair.Key, out Object resolved) || ReferenceEquals(resolved, pair.Value))
                 {
-                    if (!TransientIndex.TryResolve(pair.Key, out Object inTransient) || !inTransient)
-                    {
-                        heldByScenes++;
-                        holder ??= resolved;
-                    }
+                    continue;
+                }
 
-                    (duplicates ??= new List<(GUID, Object)>()).Add((pair.Key, target));
+                if (!IsTransient(pair.Key))
+                {
+                    heldByScenes++;
+                    holder ??= resolved;
+                }
+
+                (duplicates ??= new List<(GUID, Object)>()).Add((pair.Key, pair.Value));
+            }
+
+            if (duplicates != null)
+            {
+                foreach ((GUID guid, Object target) in duplicates)
+                {
+                    registry.Index.Remove(guid);
+                    TransientIndex.Set(NewGuid(), target);
                 }
             }
 
-            if (duplicates == null)
-            {
-                return invalid;
-            }
-
-            foreach ((GUID oldGuid, Object target) in duplicates)
-            {
-                registry.Index.Remove(oldGuid);
-
-                // A rebuilt index gives the object the GUID it was given the first time.
-                if (!registry.Remapped.TryGetValue(oldGuid, out GUID guid))
-                {
-                    guid = NewGuid();
-                    registry.Remapped.Add(oldGuid, guid);
-                }
-
-                TransientIndex.Set(guid, target);
-            }
-
-            return invalid;
+            return (heldByScenes, holder);
         }
 
         /// <summary>
@@ -164,12 +148,11 @@ namespace EmreeDev.UnityGuidReference
             // Remapped GUIDs stay in the transient index until their targets are destroyed.
             RegistryList.RemoveAt(position);
             registry.Index.Clear();
-            registry.Remapped.Clear();
             NotifyChanged();
         }
 
         /// <summary>
-        ///     Rebuilds an added registry's index after its entries change.
+        ///     Rebuilds an added registry's index after its entries change. Edit Mode only.
         /// </summary>
         internal static void Refresh(GuidRegistry registry)
         {
@@ -178,15 +161,20 @@ namespace EmreeDev.UnityGuidReference
 
         /// <summary>
         ///     Rebuilds several added registries' indexes, then notifies once, so a GUID moving between them never stops
-        ///     resolving.
+        ///     resolving. Edit Mode only.
         /// </summary>
         internal static void Refresh(IReadOnlyList<GuidRegistry> registries)
         {
+            if (Application.isPlaying)
+            {
+                throw new InvalidOperationException("Scene registries are read-only while playing.");
+            }
+
             foreach (GuidRegistry registry in registries)
             {
                 if (RegistryList.Contains(registry))
                 {
-                    BuildIndex(registry, out _, out _);
+                    registry.Index.Build(registry.entries);
                 }
             }
 
@@ -237,6 +225,14 @@ namespace EmreeDev.UnityGuidReference
             Changed?.Invoke();
             Notify(guid);
             return true;
+        }
+
+        /// <summary>
+        ///     Whether <paramref name="guid" /> resolves through the transient index, so it's gone when Play Mode ends.
+        /// </summary>
+        internal static bool IsTransient(GUID guid)
+        {
+            return TransientIndex.TryResolve(guid, out Object target) && target;
         }
 
         /// <summary>

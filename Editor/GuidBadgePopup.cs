@@ -212,7 +212,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             int count = 0;
             foreach (Object target in _targets)
             {
-                count += GuidUtility.GetGuids(target).Count;
+                count += GuidUtility.GetGuids(target).FindAll(GuidUtility.CanRemoveGuid).Count;
             }
 
             var menu = new GenericMenu();
@@ -261,9 +261,12 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             if (isMain && showTag)
             {
-                var tag = new Label("main") { tooltip = "Main GUID: the lowest. New references to this object use it." };
-                tag.AddToClassList("guid-popup__tag");
-                row.Add(tag);
+                row.Add(CreateTag("main", "Main GUID: the lowest. New references to this object use it."));
+            }
+
+            if (GuidLookup.IsTransient(guid))
+            {
+                row.Add(CreateTag("play mode", "Removed when you exit Play Mode"));
             }
 
             row.AddManipulator(new ContextualMenuManipulator(evt =>
@@ -271,8 +274,10 @@ namespace EmreeDev.UnityGuidReference.Editor
                 evt.menu.AppendAction("Copy GUID", _ => EditorGUIUtility.systemCopyBuffer = guid.ToString());
             }));
 
-            const string removeTooltip = "Remove GUID";
+            bool canRemove = GuidUtility.CanRemoveGuid(guid);
+            string removeTooltip = canRemove ? "Remove GUID" : "Exit Play Mode to remove a scene GUID";
             var remove = new Button { tooltip = removeTooltip };
+            remove.SetEnabled(canRemove);
             remove.AddToClassList("guid-popup__icon-button");
             remove.AddToClassList("guid-popup__remove");
             remove.Add(CreateIcon(EditorGUIUtility.IconContent("Toolbar Minus").image));
@@ -295,6 +300,13 @@ namespace EmreeDev.UnityGuidReference.Editor
             });
             row.Add(remove);
             return row;
+        }
+
+        private static Label CreateTag(string text, string tooltip)
+        {
+            var tag = new Label(text) { tooltip = tooltip };
+            tag.AddToClassList("guid-popup__tag");
+            return tag;
         }
 
         private VisualElement CreateAddRow(string placeholder, string tooltip, Action create)
