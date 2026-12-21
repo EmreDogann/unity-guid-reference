@@ -15,14 +15,14 @@ namespace EmreeDev.UnityGuidReference.Editor
         private readonly struct Hidden
         {
             internal readonly GuidRegistry Registry;
-            internal readonly string Guid;
-            internal readonly Object Target;
+            internal readonly int Index;
+            internal readonly GuidRegistry.Entry Entry;
 
-            internal Hidden(GuidRegistry registry, string guid, Object target)
+            internal Hidden(GuidRegistry registry, int index)
             {
                 Registry = registry;
-                Guid = guid;
-                Target = target;
+                Index = index;
+                Entry = registry.entries[index];
             }
         }
 
@@ -54,7 +54,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
             }
 
-            if (dragged.Count > 0)
+            if (!StaysInScene(dragged, dropTarget, parent))
             {
                 Hide(dragged);
             }
@@ -62,24 +62,28 @@ namespace EmreeDev.UnityGuidReference.Editor
             return DragAndDropVisualMode.None;
         }
 
+        /// <summary>
+        ///     Whether the drop is known to leave every dragged object in its scene. Unity gives a parent only for a drop
+        ///     outside the items; a drop on a scene's header isn't known.
+        /// </summary>
+        private static bool StaysInScene(List<Transform> dragged, EntityId dropTarget, Transform parent)
+        {
+            GameObject destination = parent ? parent.gameObject : EditorUtility.EntityIdToObject(dropTarget) as GameObject;
+            return destination && dragged.TrueForAll(transform => transform.gameObject.scene == destination.scene);
+        }
+
         private static void Hide(List<Transform> dragged)
         {
             Restore();
-            foreach (GuidRegistry registry in GuidLookup.Registries)
+            foreach (Transform root in dragged)
             {
-                List<GuidRegistry.Entry> entries = registry.entries;
-                for (int i = 0; i < entries.Count; i++)
+                // Includes each GameObject's Transform, which stands for it, and null for a missing script.
+                foreach (Component component in root.GetComponentsInChildren<Component>(true))
                 {
-                    GuidRegistry.Entry entry = entries[i];
-                    if (!SceneObjects.GetGuidTarget(entry.target, out _, out GameObject go) || !IsUnder(go.transform, dragged))
+                    if (SceneObjects.GetGuidTarget(component, out Object target, out _))
                     {
-                        continue;
+                        Hide(target);
                     }
-
-                    // Written directly, not in an edit scope, because Restore puts it back before anything can save it.
-                    HiddenEntries.Add(new Hidden(registry, entry.guid, entry.target));
-                    entry.target = null;
-                    entries[i] = entry;
                 }
             }
 
@@ -87,6 +91,34 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 // In case Unity publishes no change, as for a drop that doesn't move anything.
                 DeferredRestore.Request();
+            }
+        }
+
+        private static void Hide(Object target)
+        {
+            foreach (GuidRegistry registry in GuidLookup.Registries)
+            {
+                if (registry.Index.GetGuids(target.GetEntityId()) is not { } guids)
+                {
+                    continue;
+                }
+
+                foreach (GUID guid in guids)
+                {
+                    // Already blank if the object's parent was dragged too.
+                    int index = GuidRegistryUtility.Find(registry.entries, guid.ToString(), target);
+                    if (index < 0)
+                    {
+                        continue;
+                    }
+
+                    // Written directly, not in an edit scope, because Restore puts it back before anything can save it.
+                    var hidden = new Hidden(registry, index);
+                    HiddenEntries.Add(hidden);
+                    GuidRegistry.Entry blank = hidden.Entry;
+                    blank.target = null;
+                    registry.entries[index] = blank;
+                }
             }
         }
 
@@ -104,29 +136,13 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
 
                 List<GuidRegistry.Entry> entries = hidden.Registry.entries;
-                int index = GuidRegistryUtility.Find(entries, hidden.Guid, null);
-                if (index >= 0)
+                if (hidden.Index < entries.Count && entries[hidden.Index].guid == hidden.Entry.guid && !entries[hidden.Index].target)
                 {
-                    GuidRegistry.Entry entry = entries[index];
-                    entry.target = hidden.Target;
-                    entries[index] = entry;
+                    entries[hidden.Index] = hidden.Entry;
                 }
             }
 
             HiddenEntries.Clear();
-        }
-
-        private static bool IsUnder(Transform transform, List<Transform> roots)
-        {
-            foreach (Transform root in roots)
-            {
-                if (transform.IsChildOf(root))
-                {
-                    return true;
-                }
-            }
-
-            return false;
         }
     }
 }

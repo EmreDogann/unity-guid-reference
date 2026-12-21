@@ -1,4 +1,5 @@
 using System.Collections;
+using System.Text.RegularExpressions;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
@@ -90,6 +91,48 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield return WaitForWarning();
 
             CollectionAssert.IsEmpty(DeleteWarnings);
+        }
+
+        /// <summary>Deletes as the Hierarchy window does, which decides the Undo group.</summary>
+        [UnityTest]
+        public IEnumerator UndoButton_UndoesAHierarchyDelete()
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene, "Target");
+            GUID guid = CreateGuid(go);
+            Undo.IncrementCurrentGroup();
+            UndoOnDeleteWarning = true;
+
+            Selection.activeGameObject = go;
+            Unsupported.DeleteGameObjectSelection();
+            yield return WaitForWarning();
+
+            CollectionAssert.AreEqual(new[] { 1 }, DeleteWarnings);
+            Assert.AreEqual(FindRoot(scene, "Target"), GuidManager.ResolveGuid(guid));
+        }
+
+        [UnityTest]
+        public IEnumerator UndoButton_LeavesALaterActionAlone()
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene, "Target");
+            GameObject other = CreateGameObject(scene, "Other");
+            CreateGuid(go);
+            UndoOnDeleteWarning = true;
+
+            // The warning is counted now and shown on the next update.
+            Delete(go);
+            GuidDeleteWarning.Warn(GuidRegistryUtility.Reconcile());
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(other.transform, "Move");
+            other.transform.position = Vector3.one;
+            Undo.FlushUndoRecordObjects();
+            LogAssert.Expect(LogType.Log, new Regex("no longer the last action"));
+            yield return WaitForWarning();
+
+            CollectionAssert.AreEqual(new[] { 1 }, DeleteWarnings);
+            Assert.AreEqual(Vector3.one, other.transform.position, "The dialog undid the later action.");
+            Assert.IsFalse(go);
         }
 
         /// <summary>The undo event refreshes the registries before the change event counts, so only the delete warns.</summary>

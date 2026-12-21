@@ -134,8 +134,14 @@ namespace EmreeDev.UnityGuidReference.Editor
             using var serializedObject = new SerializedObject(obj);
             SerializedProperty iterator = serializedObject.GetIterator();
             int cleared = 0;
-            while (iterator.Next(true))
+            bool enter = true;
+
+            // Managed references can form a cycle.
+            var entered = new HashSet<long>();
+            while (iterator.Next(enter))
             {
+                enter = iterator.propertyType == SerializedPropertyType.Generic ||
+                        (iterator.propertyType == SerializedPropertyType.ManagedReference && entered.Add(iterator.managedReferenceId));
                 if (iterator.propertyType != SerializedPropertyType.String || iterator.name != GuidReferenceBase.GuidField ||
                     !guids.Contains(iterator.stringValue))
                 {

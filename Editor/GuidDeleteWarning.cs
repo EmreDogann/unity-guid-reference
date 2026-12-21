@@ -1,5 +1,6 @@
 using System;
 using UnityEditor;
+using UnityEngine;
 
 namespace EmreeDev.UnityGuidReference.Editor
 {
@@ -17,6 +18,9 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         // Orphaned since the last warning, shown on the next update.
         private static int _pending;
+
+        // The Undo group of the delete.
+        private static int _group;
 
         internal static string GetMessage(int count)
         {
@@ -36,6 +40,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             _pending += count;
+            _group = Undo.GetCurrentGroup();
             Deferred.Request();
         }
 
@@ -50,9 +55,19 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             int count = _pending;
             _pending = 0;
-            if (Ask?.Invoke(count) ?? ShowDialog(count))
+            bool isLastAction = Undo.GetCurrentGroup() == _group;
+            if (!(Ask?.Invoke(count) ?? ShowDialog(count)))
+            {
+                return;
+            }
+
+            if (isLastAction)
             {
                 Undo.PerformUndo();
+            }
+            else
+            {
+                Debug.Log("[GuidRegistry] The delete wasn't undone, because it's no longer the last action. Use Edit > Undo History.");
             }
         }
 

@@ -108,6 +108,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             DropInHierarchy(mover, anchor);
             Assert.AreEqual(anchor.transform, mover.transform.parent, "The drop didn't reparent the object.");
+            Assert.AreSame(mover, GuidRegistryUtility.FindRegistry(scene).entries[0].target, "The drop blanked an entry.");
             yield return null;
             yield return null;
 

@@ -222,6 +222,39 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(localGuid, FindRoot(original, "Holder").GetComponent<GuidReferenceHolder>().gameObjectRef.Guid);
         }
 
+        [UnityTest]
+        public IEnumerator CopiedScene_ClearsNestedReferences()
+        {
+            GUID guid = CreateGuid(CreateGameObject(_owner, "Local"));
+            GuidReference New() => new GuidReference(guid);
+            var holder = CreateGameObject(_owner, "Nested").AddComponent<NestedReferenceHolder>();
+            holder.guid = guid.ToString();
+            holder.array = new[] { New(), New() };
+            holder.list = new List<GuidReference> { New() };
+            holder.nested.reference = New();
+            holder.nestedList = new List<NestedReferenceHolder.Nested> { new NestedReferenceHolder.Nested { reference = New() } };
+
+            // Two nodes that refer to each other.
+            holder.node = new NestedReferenceHolder.Node { reference = New(), next = new NestedReferenceHolder.Node { reference = New() } };
+            holder.node.next.next = holder.node;
+            EditorSceneManager.MarkSceneDirty(_owner);
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+            Scene copy = EditorSceneManager.OpenScene(CopySceneFile(_owner.path, "OwnerCopy"), OpenSceneMode.Single);
+            holder = FindRoot(copy, "Nested").GetComponent<NestedReferenceHolder>();
+            Assert.IsTrue(holder.node.next.reference.HasGuid, "The references weren't saved.");
+            yield return null;
+            yield return null;
+
+            Assert.IsFalse(holder.array.Any(r => r.HasGuid), "array");
+            Assert.IsFalse(holder.list[0].HasGuid, "list");
+            Assert.IsFalse(holder.nested.reference.HasGuid, "nested class");
+            Assert.IsFalse(holder.nestedList[0].reference.HasGuid, "list of nested classes");
+            Assert.IsFalse(holder.node.reference.HasGuid, "managed reference");
+            Assert.IsFalse(holder.node.next.reference.HasGuid, "managed reference in a managed reference");
+            Assert.AreEqual(guid.ToString(), holder.guid, "A string that isn't a reference was cleared.");
+        }
+
         [Test]
         public void Picker_ListsObjectsWithGuids_UnderTheirParents()
         {

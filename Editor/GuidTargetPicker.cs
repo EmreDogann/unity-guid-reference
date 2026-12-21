@@ -18,6 +18,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         private const string StyleSheetPath =
             "Packages/com.emreedev.unityguidreference/Editor/Styles/GuidTargetPicker.uss";
 
+        // Reused by BuildRows.
+        private static readonly List<Component> Components = new List<Component>();
+
         private readonly Type _type;
         private readonly Object _current;
         private readonly Action<Object> _picked;
@@ -38,7 +41,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal sealed class Row
         {
             internal string Label;
-            internal Texture Icon;
+
+            /// <summary>The object whose icon the row shows; null for None and scenes.</summary>
+            internal Object Source;
 
             /// <summary>The object picking this row assigns; null for None.</summary>
             internal Object Target;
@@ -184,10 +189,27 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             var row = _tree.GetItemDataForIndex<Row>(index);
             element.userData = row;
-            element.Q<Image>().image = row.Icon;
+            element.Q<Image>().image = GetIcon(row);
             element.Q<Label>().text = row.Label;
             element.EnableInClassList("guid-picker__row--scene", row.IsScene);
             element.EnableInClassList("guid-picker__row--context", !row.Pickable && !row.IsScene);
+        }
+
+        private static Texture GetIcon(Row row)
+        {
+            if (row.IsScene)
+            {
+                return EditorGUIUtility.IconContent("SceneAsset Icon").image;
+            }
+
+            if (!row.Source)
+            {
+                return null;
+            }
+
+            return row.Source is GameObject
+                ? EditorGUIUtility.ObjectContent(row.Source, typeof(GameObject)).image
+                : AssetPreview.GetMiniThumbnail(row.Source);
         }
 
         /// <summary>The rows for a reference to <paramref name="type" />.</summary>
@@ -211,7 +233,6 @@ namespace EmreeDev.UnityGuidReference.Editor
                     sceneRow = new Row
                     {
                         Label = string.IsNullOrEmpty(go.scene.name) ? "Untitled" : go.scene.name,
-                        Icon = EditorGUIUtility.IconContent("SceneAsset Icon").image,
                         IsScene = true
                     };
                     sceneRows.Add(go.scene, sceneRow);
@@ -231,13 +252,31 @@ namespace EmreeDev.UnityGuidReference.Editor
                 objectRow.Children.Add(new Row
                 {
                     Label = ObjectNames.GetInspectorTitle(target),
-                    Icon = AssetPreview.GetMiniThumbnail(target),
+                    Source = target,
                     Target = target,
-                    Pickable = true,
-                    Order = Array.IndexOf(go.GetComponents<Component>(), target) - go.GetComponents<Component>().Length
+                    Pickable = true
                 });
             }
 
+            // Components come before the children, which are ordered from 0.
+            foreach (KeyValuePair<GameObject, Row> objectRow in objectRows)
+            {
+                if (!objectRow.Value.Children.Exists(child => child.Source is Component))
+                {
+                    continue;
+                }
+
+                objectRow.Key.GetComponents(Components);
+                foreach (Row child in objectRow.Value.Children)
+                {
+                    if (child.Source is Component component)
+                    {
+                        child.Order = Components.IndexOf(component) - Components.Count;
+                    }
+                }
+            }
+
+            Components.Clear();
             foreach (Row sceneRow in sceneRows.Values)
             {
                 Sort(sceneRow.Children);
@@ -257,7 +296,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             row = new Row
             {
                 Label = go.name,
-                Icon = EditorGUIUtility.ObjectContent(go, typeof(GameObject)).image,
+                Source = go,
                 Order = go.transform.GetSiblingIndex()
             };
             objectRows.Add(go, row);
