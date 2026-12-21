@@ -22,6 +22,9 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>The callbacks waiting for a GUID to stop resolving to its target. Each fires once.</summary>
         private static readonly Dictionary<GUID, UnregisterWatcher> UnregisteredCallbacks = new Dictionary<GUID, UnregisterWatcher>();
 
+        /// <summary>Raised after anything that can change what a GUID resolves to.</summary>
+        internal static event Action Changed;
+
         /// <summary>Read-only list of currently loaded scene registries, in the order they were added.</summary>
         internal static IReadOnlyList<GuidRegistry> Registries => RegistryList;
 
@@ -203,6 +206,7 @@ namespace EmreeDev.UnityGuidReference
 
             TransientIndex.Set(guid, target);
             FlushStaleWatcher(guid, target);
+            Changed?.Invoke();
             return true;
         }
 
@@ -230,6 +234,7 @@ namespace EmreeDev.UnityGuidReference
                 return false;
             }
 
+            Changed?.Invoke();
             Notify(guid);
             return true;
         }
@@ -426,6 +431,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         private static void NotifyChanged()
         {
+            Changed?.Invoke();
             if (UnregisteredCallbacks.Count == 0)
             {
                 return;
