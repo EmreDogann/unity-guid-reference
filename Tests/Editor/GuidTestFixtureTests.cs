@@ -49,10 +49,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             string savedAsPath = SaveSceneAs(scene, "SavedAs");
             Assert.AreNotEqual(originalGuid, AssetDatabase.GUIDFromAssetPath(savedAsPath), "Save As kept the asset GUID.");
             Assert.AreEqual(originalGuid, AssetDatabase.GUIDFromAssetPath(ScenePath("Original")), "Save As changed the original.");
-
-            // RegenerateMeta checks the new asset GUID itself.
-            RegenerateMeta(copyPath);
-            Assert.IsNotNull(AssetDatabase.LoadAssetAtPath<SceneAsset>(copyPath));
         }
 
         [Test]

@@ -15,8 +15,8 @@ namespace EmreeDev.UnityGuidReference.Editor
     ///     Repairs a registry's entries before it registers:
     ///     <list type="bullet">
     ///         <item>
-    ///             Duplicated scenes lose their GUIDs: the GUIDs belong to the original. Otherwise, the scene's .meta
-    ///             was regenerated, and the scene keeps the current GUIDs.
+    ///             A copied scene loses its GUIDs, which belong to the original. A scene is a copy if its asset GUID
+    ///             isn't the one its registry stores.
     ///         </item>
     ///         <item>
     ///             In the case of something like a version control merge, a GUID listed twice for one object becomes
@@ -208,7 +208,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>
         ///     Stores the scene's asset GUID in the registry.
         /// </summary>
-        /// <returns>Whether the scene is a copy: the scene stored before still exists.</returns>
+        /// <returns>Whether the scene is a copy: another scene was stored before.</returns>
         private static bool AdoptScene(GuidRegistry registry)
         {
             string sceneGuid = AssetDatabase.AssetPathToGUID(registry.gameObject.scene.path);
@@ -217,7 +217,8 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
-            bool copy = SceneExists(registry.sceneGuid);
+            // A new registry, or one in a scene that was never saved, has none.
+            bool copy = !string.IsNullOrEmpty(registry.sceneGuid);
             registry.sceneGuid = sceneGuid;
             return copy;
         }
@@ -226,13 +227,13 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             var guids = new HashSet<string>(registry.entries.Select(entry => entry.guid), StringComparer.Ordinal);
             registry.entries = new List<GuidRegistry.Entry>();
-            return guids;
-        }
+            if (guids.Count > 0)
+            {
+                Debug.Log($"[GuidRegistry] Cleared {guids.Count} GUID(s) from '{registry.gameObject.scene.path}', because it's a copy of the scene " +
+                          "they were created in.");
+            }
 
-        private static bool SceneExists(string sceneGuid)
-        {
-            return GUID.TryParse(sceneGuid, out GUID guid) &&
-                   AssetDatabase.GetMainAssetTypeFromGUID(guid) == typeof(SceneAsset);
+            return guids;
         }
 
         /// <summary>
@@ -311,7 +312,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Clears copied scenes as a player build processes them. The scene file is left as it is.
+        ///     Clears copied scenes as a build processes them. The scene file is left as it is.
         /// </summary>
         internal sealed class SceneProcessor : IProcessSceneWithReport
         {
@@ -319,8 +320,8 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             public void OnProcessScene(Scene scene, BuildReport report)
             {
-                // Without a report, Play Mode in the Editor is loading the scene.
-                if (report == null)
+                // Not told by the report, which is null in Addressables builds too.
+                if (Application.isPlaying)
                 {
                     return;
                 }

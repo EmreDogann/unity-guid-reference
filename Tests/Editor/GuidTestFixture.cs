@@ -1,5 +1,4 @@
 using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
@@ -190,30 +189,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             string newPath = ScenePath(newName);
             Assert.IsTrue(AssetDatabase.CopyAsset(scenePath, newPath), $"Could not copy {scenePath}.");
             return newPath;
-        }
-
-        /// <summary>
-        ///     Gives an asset a new asset GUID, as when its .meta is lost in version control and Unity makes a new
-        ///     one. The asset must not be open.
-        /// </summary>
-        /// <remarks>
-        ///     Deleting the .meta is not enough: while the Editor runs, the asset database gives a path back the
-        ///     GUID it remembers for it, even after a delete. So the helper writes a new GUID into the .meta.
-        /// </remarks>
-        protected static GUID RegenerateMeta(string assetPath)
-        {
-            Assert.IsFalse(SceneManager.GetSceneByPath(assetPath).isLoaded, "Close the scene before regenerating its .meta.");
-
-            GUID oldGuid = AssetDatabase.GUIDFromAssetPath(assetPath);
-            GUID newGuid = GUID.Generate();
-            string metaPath = Path.GetFullPath(assetPath) + ".meta";
-            string meta = File.ReadAllText(metaPath);
-            Assert.IsTrue(meta.Contains($"guid: {oldGuid}"), $"{assetPath}.meta does not hold its GUID.");
-            File.WriteAllText(metaPath, meta.Replace($"guid: {oldGuid}", $"guid: {newGuid}"));
-            AssetDatabase.Refresh(ImportAssetOptions.ForceSynchronousImport);
-
-            Assert.AreEqual(newGuid, AssetDatabase.GUIDFromAssetPath(assetPath), $"{assetPath} kept its asset GUID.");
-            return newGuid;
         }
 
         /// <summary>

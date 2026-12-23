@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Text.RegularExpressions;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
@@ -14,7 +15,7 @@ using UnityEngine.TestTools;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>Design rule 7: copied scenes lose their GUIDs, scenes with a regenerated .meta keep them.</summary>
+    /// <summary>Design rule 7: a scene whose asset GUID isn't the one its registry stores is a copy, and loses its GUIDs.</summary>
     public class GuidSceneRepairTests : GuidTestFixture
     {
         private static string SceneGuidOf(Scene scene)
@@ -42,6 +43,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             AddOrphan(GuidRegistryUtility.FindRegistry(original), Parse("60000000000000000000000000000001"));
             Assert.IsTrue(EditorSceneManager.SaveScene(original));
 
+            LogAssert.Expect(LogType.Log, new Regex(@"Cleared 4 GUID\(s\) from '.*B\.unity'"));
             Scene copy = OpenAdditive(CopySceneFile(original.path, "B"));
 
             GameObject cube = FindRoot(copy, "Cube");
@@ -175,24 +177,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void RegeneratedMeta_KeepsEveryGuid()
-        {
-            Scene scene = CreateOriginal(out GUID cubeGuid, out GUID colliderGuid);
-            string path = scene.path;
-            EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
-            GUID newSceneGuid = RegenerateMeta(path);
-
-            scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
-
-            GameObject cube = FindRoot(scene, "Cube");
-            CollectionAssert.AreEqual(new[] { cubeGuid }, GuidUtility.GetGuids(cube));
-            CollectionAssert.AreEqual(new[] { colliderGuid }, GuidUtility.GetGuids(cube.GetComponent<BoxCollider>()));
-            Assert.AreEqual(newSceneGuid.ToString(), GuidRegistryUtility.FindRegistry(scene).sceneGuid);
-            Assert.IsFalse(scene.isDirty);
-        }
-
-        [Test]
-        public void CopiedFile_WithTheOriginalDeleted_KeepsEveryGuid()
+        public void CopiedFile_WithTheOriginalDeleted_LosesEveryGuid()
         {
             Scene original = CreateOriginal(out GUID cubeGuid, out _);
             string originalPath = original.path;
@@ -202,8 +187,23 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Scene copy = EditorSceneManager.OpenScene(copyPath, OpenSceneMode.Single);
 
-            CollectionAssert.AreEqual(new[] { cubeGuid }, GuidUtility.GetGuids(FindRoot(copy, "Cube")));
+            Assert.IsFalse(GuidManager.IsRegistered(cubeGuid));
+            CollectionAssert.IsEmpty(GuidRegistryUtility.FindRegistry(copy).entries);
             Assert.AreEqual(SceneGuidOf(copy), GuidRegistryUtility.FindRegistry(copy).sceneGuid);
+        }
+
+        /// <summary>Addressables builds pass no report.</summary>
+        [Test]
+        public void SceneProcessor_WithoutAReport_ClearsACopy()
+        {
+            Scene scene = CreateOriginal(out _, out _);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
+            registry.sceneGuid = "70000000000000000000000000000001";
+
+            LogAssert.Expect(LogType.Log, new Regex(@"Cleared 2 GUID\(s\) from '.*A\.unity'"));
+            new GuidSceneRepair.SceneProcessor().OnProcessScene(scene, null);
+
+            CollectionAssert.IsEmpty(registry.entries);
         }
 
         [Test]
