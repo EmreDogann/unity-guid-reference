@@ -88,23 +88,29 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
+        ///     The main GUID of a GameObject or component, the one to save it by. A Transform stands for its GameObject.
+        /// </summary>
+        /// <returns>False if no GUID resolves to <paramref name="target" />.</returns>
+        public static bool TryGetGuid(Object target, out GUID guid)
+        {
+            return GuidLookup.TryGetMainGuid(target, out guid);
+        }
+
+        /// <summary>
         ///     The GUIDs registered for a GameObject or component, in registration order.
         /// </summary>
-        public static IReadOnlyList<GUID> GetGuids(Object target)
+        internal static IReadOnlyList<GUID> GetGuids(Object target)
         {
             return (IReadOnlyList<GUID>)GuidLookup.GetGuids(target) ?? Array.Empty<GUID>();
         }
 
         /// <summary>
-        ///     Registers <paramref name="target" /> for a known <paramref name="guid" />.
-        ///     Play Mode and players only.
+        ///     Registers <paramref name="target" /> for a known <paramref name="guid" />, such as one read from a save
+        ///     file. It lasts until the target is destroyed and a scene unloads. Play Mode and players only.
         /// </summary>
-        /// <returns>
-        ///     True if <paramref name="target" /> is now registered for <paramref name="guid" />; false if the GUID
-        ///     already stands for another object.
-        /// </returns>
+        /// <returns>False if the GUID already stands for another live object.</returns>
         /// <exception cref="ArgumentException">
-        ///     The GUID is empty, or the target isn't a compatible object (must be game object or component in the scene).
+        ///     The GUID is empty, or the target isn't a GameObject or component in a scene.
         /// </exception>
         public static bool Register(GUID guid, Object target)
         {
@@ -119,31 +125,27 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Gives <paramref name="target" /> a new random GUID and registers it.
-        ///     A target that already has a GUID returns its first GUID.
+        ///     Gives <paramref name="target" />, such as a spawned object, a new random GUID. A target that already has
+        ///     a GUID returns its main one. Play Mode and players only.
         /// </summary>
         /// <exception cref="ArgumentException">The target isn't a GameObject or component in a scene.</exception>
         public static GUID Register(Object target)
         {
             Object guidTarget = GetSceneGuidTarget(target);
             RequirePlayMode();
-
-            List<GUID> existing = GuidLookup.GetGuids(guidTarget);
-            if (existing != null)
+            if (GuidLookup.TryGetMainGuid(guidTarget, out GUID guid))
             {
-                return existing[0];
+                return guid;
             }
 
-            GUID guid = GuidLookup.NewGuid();
+            guid = GuidLookup.NewGuid();
             GuidLookup.TryRegister(guid, guidTarget);
             return guid;
         }
 
         /// <summary>
-        ///     Unregisters a <paramref name="guid" /> and triggers its <c>onUnregistered</c> callbacks if it no longer
-        ///     resolves to the same object. Can only unregister GUIDs that don't belong to a scene registry
-        ///     (such as those created at runtime).
-        ///     Play Mode and players only.
+        ///     Removes a GUID that <see cref="Register(GUID, Object)" /> added, or that an object kept when its scene
+        ///     unloaded. Scene GUIDs go with their scene. Play Mode and players only.
         /// </summary>
         /// <returns>False if the GUID wasn't registered from code or kept.</returns>
         public static bool Unregister(GUID guid)
@@ -152,9 +154,7 @@ namespace EmreeDev.UnityGuidReference
             return GuidLookup.Unregister(guid);
         }
 
-        /// <summary>
-        ///     Code can only register GUIDs at runtime. In Edit Mode, GUIDs are created in the Editor and saved in registries.
-        /// </summary>
+        /// <summary>In Edit Mode, GUIDs are created in the Editor and saved in registries.</summary>
         private static void RequirePlayMode()
         {
             if (!Application.isPlaying)

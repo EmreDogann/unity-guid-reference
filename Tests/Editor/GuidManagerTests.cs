@@ -142,6 +142,16 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
+        public void TryGetGuid_GivesTheMainGuid_InEditModeToo()
+        {
+            Assert.IsTrue(GuidManager.TryGetGuid(_go.transform, out GUID guid));
+            Assert.AreEqual(_goGuid, guid);
+            Assert.IsFalse(GuidManager.TryGetGuid(CreateGameObject(_scene, "NoGuid"), out guid));
+            Assert.AreEqual(default(GUID), guid);
+            Assert.IsFalse(GuidManager.TryGetGuid(null, out _));
+        }
+
+        [Test]
         public void OnUnregistered_AThrowingCallbackDoesntStopTheOthers()
         {
             int calls = 0;

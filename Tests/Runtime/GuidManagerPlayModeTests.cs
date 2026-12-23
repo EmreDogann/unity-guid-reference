@@ -46,6 +46,8 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Assert.AreSame(spawned, GuidManager.ResolveGuid(guid));
                 Assert.AreEqual(guid, GuidManager.Register(spawned), "A target with a GUID keeps it.");
                 CollectionAssert.AreEqual(new[] { guid }, GuidManager.GetGuids(spawned));
+                Assert.IsTrue(GuidManager.TryGetGuid(spawned.transform, out GUID found));
+                Assert.AreEqual(guid, found, "TryGetGuid doesn't give the registered GUID.");
                 Assert.AreEqual(PlainGuid, GuidManager.Register(plain), "A target with a registry GUID gets it back.");
 
                 Assert.IsTrue(GuidManager.Unregister(guid));
