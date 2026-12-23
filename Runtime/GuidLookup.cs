@@ -7,7 +7,7 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference
 {
     /// <summary>
-    ///     Resolves GUIDs through the transient index and the loaded scene registries.
+    ///     Resolves GUIDs through the runtime index and the loaded scene registries.
     /// </summary>
     internal static class GuidLookup
     {
@@ -15,9 +15,13 @@ namespace EmreeDev.UnityGuidReference
         private static readonly List<GuidRegistry> RegistryList = new List<GuidRegistry>();
 
         /// <summary>
-        ///     Runtime-only GUIDs (code registrations, remapped duplicates and survivors of unloaded scenes).
+        ///     At runtime, the GUIDs registered from code, and the targets that were alive in another scene when their
+        ///     own scene's registry went.
         /// </summary>
-        private static readonly GuidIndex TransientIndex = new GuidIndex();
+        private static readonly GuidIndex RuntimeIndex = new GuidIndex();
+
+        /// <summary>The indexes in the order they resolve: the runtime index, then each registry's.</summary>
+        private static readonly List<GuidIndex> Indexes = new List<GuidIndex> { RuntimeIndex };
 
         /// <summary>The callbacks waiting for a GUID to stop resolving to its target. Each fires once.</summary>
         private static readonly Dictionary<GUID, UnregisterWatcher> UnregisteredCallbacks = new Dictionary<GUID, UnregisterWatcher>();
@@ -41,10 +45,10 @@ namespace EmreeDev.UnityGuidReference
         {
             get
             {
-                var all = new HashSet<GUID>(TransientIndex.Guids);
-                foreach (GuidRegistry registry in RegistryList)
+                var all = new HashSet<GUID>();
+                foreach (GuidIndex index in Indexes)
                 {
-                    all.UnionWith(registry.Index.Guids);
+                    all.UnionWith(index.Guids);
                 }
 
                 return all.Count;
@@ -58,12 +62,13 @@ namespace EmreeDev.UnityGuidReference
         internal static void Reset()
         {
             RegistryList.Clear();
-            TransientIndex.Clear();
+            RuntimeIndex.Clear();
+            UpdateIndexes();
             UnregisteredCallbacks.Clear();
             Version++;
 
-            SceneManager.sceneUnloaded -= CleanupTransients;
-            SceneManager.sceneUnloaded += CleanupTransients;
+            SceneManager.sceneUnloaded -= RemoveDestroyedRuntimeTargets;
+            SceneManager.sceneUnloaded += RemoveDestroyedRuntimeTargets;
         }
 
         /// <summary>
@@ -80,16 +85,27 @@ namespace EmreeDev.UnityGuidReference
                 {
                     RegistryList.Sort((a, b) => GetSceneIndex(a).CompareTo(GetSceneIndex(b)));
                 }
+
+                UpdateIndexes();
             }
 
             int invalid = registry.Index.Build(registry.entries);
             if (Application.isPlaying)
             {
-                RemapDuplicates(registry);
+                WarnShared(registry);
                 WarnInvalid(registry, invalid);
             }
 
             NotifyChanged();
+        }
+
+        private static void UpdateIndexes()
+        {
+            Indexes.RemoveRange(1, Indexes.Count - 1);
+            foreach (GuidRegistry registry in RegistryList)
+            {
+                Indexes.Add(registry.Index);
+            }
         }
 
         private static int GetSceneIndex(GuidRegistry registry)
@@ -123,36 +139,32 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Gives each of the registry's duplicates a new GUID in the transient index, and warns about those another
-        ///     scene holds.
+        ///     Warns about the GUIDs a new registry shares with a loaded scene, as when a scene is loaded twice. None for
+        ///     the runtime index: a survivor's scene loading again is the usual DontDestroyOnLoad pattern.
         /// </summary>
-        private static void RemapDuplicates(GuidRegistry registry)
+        private static void WarnShared(GuidRegistry registry)
         {
-            int heldByScenes = 0;
+            int shared = 0;
             Object holder = null;
-            foreach ((GUID guid, Object target) in GetDuplicates(registry))
+            foreach ((GUID guid, _) in GetDuplicates(registry))
             {
-                if (!IsTransient(guid))
+                if (!RuntimeIndex.TryResolve(guid, out Object kept) || !kept)
                 {
-                    heldByScenes++;
+                    shared++;
                     if (!holder)
                     {
                         TryResolve(guid, out holder);
                     }
                 }
-
-                registry.Index.Remove(guid);
-                TransientIndex.Set(NewGuid(), target);
             }
 
-            if (heldByScenes > 0)
+            if (shared > 0)
             {
                 string sceneName = registry.gameObject.scene.name;
                 SceneObjects.TryGetScene(holder, out Scene holderScene);
                 Debug.LogWarning(
-                    $"[GuidRegistry] {heldByScenes} GUID(s) in scene '{sceneName}' are already registered by " +
-                    $"'{holderScene.name}'. Did you duplicate the scene? Their objects in '{sceneName}' were given new GUIDs; references that hold " +
-                    "the old GUIDs still resolve to the first objects.",
+                    $"[GuidRegistry] {shared} GUID(s) in scene '{sceneName}' are already registered by '{holderScene.name}'. " +
+                    $"Did you load the scene twice? References to them resolve to the objects in '{holderScene.name}' while it's loaded.",
                     registry);
             }
         }
@@ -168,7 +180,7 @@ namespace EmreeDev.UnityGuidReference
                 return;
             }
 
-            // At runtime, targets in the registry that are alive in another scene will keep their GUIDs.
+            // At runtime, targets in the registry that are alive in another scene keep their GUIDs.
             if (Application.isPlaying)
             {
                 Scene scene = registry.gameObject.scene;
@@ -178,13 +190,13 @@ namespace EmreeDev.UnityGuidReference
                     if (SceneObjects.TryGetScene(target, out Scene targetScene) && targetScene != scene &&
                         ResolvesTo(pair.Key, target))
                     {
-                        TransientIndex.Set(pair.Key, target);
+                        RuntimeIndex.Set(pair.Key, target);
                     }
                 }
             }
 
-            // Remapped GUIDs stay in the transient index until their targets are destroyed.
             RegistryList.RemoveAt(position);
+            UpdateIndexes();
             registry.Index.Clear();
             NotifyChanged();
         }
@@ -212,17 +224,17 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Registers a <paramref name="target" /> for <paramref name="guid" /> in the transient index.
+        ///     Registers a <paramref name="target" /> for <paramref name="guid" /> in the runtime index.
         /// </summary>
-        /// <returns>False if <paramref name="guid" /> already resolves to a different object.</returns>
+        /// <returns>False if <paramref name="guid" /> already resolves to a different live object.</returns>
         internal static bool TryRegister(GUID guid, Object target)
         {
             if (TryResolve(guid, out Object existing) && existing)
             {
-                return ReferenceEquals(existing, target);
+                return existing == target;
             }
 
-            TransientIndex.Set(guid, target);
+            RuntimeIndex.Set(guid, target);
             RaiseChanged();
             Notify(guid);
             return true;
@@ -243,11 +255,11 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Removes <paramref name="guid" /> from the transient index.
+        ///     Removes <paramref name="guid" /> from the runtime index.
         /// </summary>
         internal static bool Unregister(GUID guid)
         {
-            if (!TransientIndex.Remove(guid))
+            if (!RuntimeIndex.Remove(guid))
             {
                 return false;
             }
@@ -258,27 +270,15 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Whether <paramref name="guid" /> resolves through the transient index, so it's gone when Play Mode ends.
-        /// </summary>
-        internal static bool IsTransient(GUID guid)
-        {
-            return TransientIndex.TryResolve(guid, out Object target) && target;
-        }
-
-        /// <summary>
         ///     Finds the first object listed for a GUID, or else a destroyed one.
         /// </summary>
         internal static bool TryResolve(GUID guid, out Object target)
         {
-            bool found = TransientIndex.TryResolve(guid, out target);
-            if (found && target)
+            bool found = false;
+            target = null;
+            foreach (GuidIndex index in Indexes)
             {
-                return true;
-            }
-
-            foreach (GuidRegistry registry in RegistryList)
-            {
-                if (!registry.Index.TryResolve(guid, out Object listed))
+                if (!index.TryResolve(guid, out Object listed))
                 {
                     continue;
                 }
@@ -319,19 +319,18 @@ namespace EmreeDev.UnityGuidReference
                 return null;
             }
 
-            // The transient index is checked first, so its GUIDs for a target resolve to it.
             EntityId id = target.GetEntityId();
-            List<GUID> found = TransientIndex.GetGuids(id) is { } transient ? new List<GUID>(transient) : null;
-            foreach (GuidRegistry registry in RegistryList)
+            List<GUID> found = null;
+            foreach (GuidIndex index in Indexes)
             {
-                if (registry.Index.GetGuids(id) is not { } listed)
+                if (index.GetGuids(id) is not { } listed)
                 {
                     continue;
                 }
 
                 foreach (GUID guid in listed)
                 {
-                    if (ResolvesTo(guid, target))
+                    if (ResolvesTo(guid, target) && !(found?.Contains(guid) ?? false))
                     {
                         (found ??= new List<GUID>(listed.Count)).Add(guid);
                     }
@@ -352,14 +351,9 @@ namespace EmreeDev.UnityGuidReference
             }
 
             EntityId id = target.GetEntityId();
-            if (TransientIndex.GetGuids(id) != null)
+            foreach (GuidIndex index in Indexes)
             {
-                return true;
-            }
-
-            foreach (GuidRegistry registry in RegistryList)
-            {
-                if (registry.Index.GetGuids(id) is not { } listed)
+                if (index.GetGuids(id) is not { } listed)
                 {
                     continue;
                 }
@@ -383,46 +377,33 @@ namespace EmreeDev.UnityGuidReference
         internal static bool TryGetMainGuid(Object obj, out GUID main)
         {
             main = default;
-            if (GetGuids(obj) is not { } guids)
+            if (!SceneObjects.GetGuidTarget(obj, out Object target, out _))
             {
                 return false;
             }
 
-            main = guids[0];
-            for (int i = 1; i < guids.Count; i++)
+            // Without allocating, since a save system asks for every object it saves.
+            EntityId id = target.GetEntityId();
+            bool found = false;
+            foreach (GuidIndex index in Indexes)
             {
-                if (string.CompareOrdinal(guids[i].ToString(), main.ToString()) < 0)
+                if (index.GetGuids(id) is not { } listed)
                 {
-                    main = guids[i];
+                    continue;
                 }
-            }
 
-            return true;
-        }
-
-        /// <summary>
-        ///     Every object a GUID resolves to, once per GUID, in the order of <see cref="Registries" />.
-        /// </summary>
-        internal static IEnumerable<Object> GetTargets()
-        {
-            foreach (GuidRegistry registry in RegistryList)
-            {
-                foreach (KeyValuePair<GUID, Object> pair in registry.Index)
+                foreach (GUID guid in listed)
                 {
-                    if (pair.Value && ResolvesTo(pair.Key, pair.Value))
+                    // Compared as text only when the object has several GUIDs, which is rare.
+                    if (ResolvesTo(guid, target) && (!found || string.CompareOrdinal(guid.ToString(), main.ToString()) < 0))
                     {
-                        yield return pair.Value;
+                        main = guid;
+                        found = true;
                     }
                 }
             }
 
-            foreach (KeyValuePair<GUID, Object> pair in TransientIndex)
-            {
-                if (pair.Value)
-                {
-                    yield return pair.Value;
-                }
-            }
+            return found;
         }
 
         /// <summary>
@@ -451,11 +432,11 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Cleanup the transient index's destroyed targets when a scene unloads.
+        ///     Forgets the runtime index's targets that were destroyed since, as a scene unloads.
         /// </summary>
-        private static void CleanupTransients(Scene unloaded)
+        private static void RemoveDestroyedRuntimeTargets(Scene unloaded)
         {
-            if (TransientIndex.RemoveDestroyed() > 0)
+            if (RuntimeIndex.RemoveDestroyed() > 0)
             {
                 NotifyChanged();
             }
@@ -464,7 +445,7 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>
         ///     Warns if the registry has entries with no valid GUID.
         /// </summary>
-        internal static void WarnInvalid(GuidRegistry registry, int invalid)
+        private static void WarnInvalid(GuidRegistry registry, int invalid)
         {
             if (invalid > 0)
             {

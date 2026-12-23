@@ -1,5 +1,4 @@
 using System.Collections;
-using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using NUnit.Framework;
 using UnityEngine;
@@ -90,31 +89,23 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         [UnityTest]
         [Order(3)]
-        public IEnumerator LoadingSceneTwice_RemapsTheSecondScenesGuids()
+        public IEnumerator LoadingSceneTwice_TheFirstCopyKeepsTheGuids()
         {
             yield return LoadTestScene();
             Scene first = TestScene;
 
-            LogAssert.Expect(LogType.Warning, new Regex(@"5 GUID\(s\) .* already registered .* given new GUIDs"));
+            LogAssert.Expect(LogType.Warning, new Regex(@"5 GUID\(s\) .* already registered .* load the scene twice"));
             yield return LoadTestScene();
             Scene second = TestScene;
             LogAssert.NoUnexpectedReceived();
 
-            Assert.AreEqual(2 * RegisteredCount, GuidLookup.Count, "Each object of the second copy has a GUID of its own.");
-            Assert.AreEqual(first, ((GameObject)Resolve(PlainGuid)).scene, "The old GUID moved to the second copy.");
-
-            GameObject secondPlain = FindRoot(second, PlainName);
-            IReadOnlyList<GUID> guids = GuidManager.GetGuids(secondPlain);
-            Assert.AreEqual(1, guids.Count);
-            Assert.AreNotEqual(PlainGuid, guids[0]);
-            Assert.AreEqual(secondPlain, Resolve(guids[0]));
-            Assert.AreEqual(guids[0], GuidManager.Register(secondPlain), "Register didn't reuse the remapped GUID.");
-
-            // The remapped GUIDs go with the second copy's objects, and the first copy's entries stay.
-            yield return SceneManager.UnloadSceneAsync(second);
             Assert.AreEqual(RegisteredCount, GuidLookup.Count);
-            Assert.IsNull(GuidManager.ResolveGuid(guids[0]));
             Assert.AreEqual(first, ((GameObject)Resolve(PlainGuid)).scene);
+            CollectionAssert.IsEmpty(GuidManager.GetGuids(FindRoot(second, PlainName)), "The second copy's object has a GUID.");
+
+            // Once the first copy is gone, the second one's objects have the GUIDs.
+            yield return SceneManager.UnloadSceneAsync(first);
+            Assert.AreEqual(second, ((GameObject)Resolve(PlainGuid)).scene);
         }
 
         // Last on purpose: it leaves two stale entries behind, which the next Play Mode session must not see.

@@ -22,9 +22,10 @@ namespace EmreeDev.UnityGuidReference.Tests
         private static readonly GUID KnownGuid = Parse("5a7e0000000000000000000000000003");
         private static readonly GUID OtherGuid = Parse("5a7e0000000000000000000000000004");
 
-        protected override void AfterTearDown()
+        [TearDown]
+        public void UnregisterKnownGuids()
         {
-            // Clears the transient index now, rather than at the next scene unload after the targets are destroyed.
+            // Clears the runtime index now, rather than at the next scene unload after the targets are destroyed.
             foreach (GUID guid in new[] { KnownGuid, OtherGuid, PlainGuid, ColliderGuid })
             {
                 GuidManager.Unregister(guid);
@@ -233,40 +234,38 @@ namespace EmreeDev.UnityGuidReference.Tests
             Object.DontDestroyOnLoad(plain);
             yield return SceneManager.UnloadSceneAsync(TestScene);
 
-            // A DontDestroyOnLoad singleton's scene loading again: the first registration wins, and the new copy
-            // gets a GUID of its own, with no warning.
+            // A DontDestroyOnLoad singleton's scene loading again: the survivor keeps the GUID, the new copy has none,
+            // and nothing is worth a warning.
             yield return LoadTestScene();
 
             Assert.AreSame(plain, GuidManager.ResolveGuid(PlainGuid));
-            IReadOnlyList<GUID> copyGuids = GuidManager.GetGuids(FindRoot(TestScene, PlainName));
-            Assert.AreEqual(1, copyGuids.Count, "The new copy wasn't remapped.");
-            Assert.AreNotEqual(PlainGuid, copyGuids[0]);
+            CollectionAssert.IsEmpty(GuidManager.GetGuids(FindRoot(TestScene, PlainName)));
             LogAssert.NoUnexpectedReceived();
         }
 
         [UnityTest]
         public IEnumerator SurvivingTarget_DoesntTakeAGuidAnEarlierSceneHoldsForALiveObject()
         {
-            GameObject first = AddRegistryScene("First", KnownGuid);
+            GameObject first = AddRegistryScene("First", KnownGuid)[0];
             LogAssert.Expect(LogType.Warning, new Regex("already registered by 'First'"));
-            GameObject kept = AddRegistryScene("Departing", KnownGuid);
+            GameObject kept = AddRegistryScene("Departing", KnownGuid)[0];
             Scene departingScene = kept.scene;
             Object.DontDestroyOnLoad(kept);
 
             yield return SceneManager.UnloadSceneAsync(departingScene);
 
             Assert.AreSame(first, GuidManager.ResolveGuid(KnownGuid));
-            Assert.IsFalse(GuidManager.Unregister(KnownGuid), "The transient index didn't take the GUID.");
+            Assert.IsFalse(GuidManager.Unregister(KnownGuid), "The runtime index took the GUID.");
         }
 
         [UnityTest]
         public IEnumerator SurvivingTarget_TakesItsGuidFromADestroyedTargetInAnEarlierScene()
         {
-            GameObject doomed = AddRegistryScene("Earlier", KnownGuid);
+            GameObject doomed = AddRegistryScene("Earlier", KnownGuid)[0];
             Object.DestroyImmediate(doomed);
 
-            // The live object wins, so nothing was remapped and there's nothing to warn about.
-            GameObject kept = AddRegistryScene("Departing", KnownGuid);
+            // The live object wins, so there's nothing to warn about.
+            GameObject kept = AddRegistryScene("Departing", KnownGuid)[0];
             LogAssert.NoUnexpectedReceived();
             Scene departingScene = kept.scene;
             Object.DontDestroyOnLoad(kept);
@@ -274,22 +273,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield return SceneManager.UnloadSceneAsync(departingScene);
 
             Assert.AreSame(kept, GuidManager.ResolveGuid(KnownGuid), "The destroyed target held the GUID.");
-        }
-
-        /// <summary>
-        ///     A runtime scene whose registry lists <paramref name="guid" /> for a new object, which it returns.
-        /// </summary>
-        private GameObject AddRegistryScene(string name, GUID guid)
-        {
-            Scene scene = CreateRuntimeScene(name);
-            GameObject target = CreateRuntimeObject(name + "Target");
-            SceneManager.MoveGameObjectToScene(target, scene);
-            GameObject root = CreateRuntimeObject(GuidRegistry.ObjectName);
-            SceneManager.MoveGameObjectToScene(root, scene);
-            root.SetActive(false);
-            root.AddComponent<GuidRegistry>().entries.Add(new GuidRegistry.Entry { guid = guid.ToString(), target = target });
-            root.SetActive(true);
-            return target;
         }
     }
 }

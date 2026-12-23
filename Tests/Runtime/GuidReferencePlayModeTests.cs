@@ -21,12 +21,6 @@ namespace EmreeDev.UnityGuidReference.Tests
         private static readonly GUID SpawnGuid = Parse("4ef00000000000000000000000000001");
         private static readonly GUID OtherGuid = Parse("4ef00000000000000000000000000002");
 
-        protected override void AfterTearDown()
-        {
-            GuidManager.Unregister(SpawnGuid);
-            GuidManager.Unregister(OtherGuid);
-        }
-
         [UnityTest]
         public IEnumerator SerializedReferences_ResolveWhileTheirSceneIsLoaded()
         {
@@ -64,9 +58,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator Getter_ResolvesAgain_OnceTheCachedObjectIsDestroyed()
         {
-            GameObject first = CreateRuntimeObject("First");
-            GameObject second = CreateRuntimeObject("Second");
-            Assert.IsTrue(GuidManager.Register(SpawnGuid, first));
+            GameObject first = AddRegistryScene("First", SpawnGuid)[0];
             var reference = new GuidReference(SpawnGuid);
             Assert.AreSame(first, reference.GameObject);
 
@@ -74,36 +66,33 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield return null;
             Assert.IsTrue(reference.GameObject == null);
 
-            Assert.IsTrue(GuidManager.Register(SpawnGuid, second));
+            GameObject second = AddRegistryScene("Second", SpawnGuid)[0];
             Assert.AreSame(second, reference.GameObject);
         }
 
         [UnityTest]
-        public IEnumerator Getter_DropsTheCachedObject_WhenItsGuidIsUnregistered()
+        public IEnumerator Getter_DropsTheCachedObject_WhenItsGuidStopsResolving()
         {
-            GameObject spawned = CreateRuntimeObject("Spawned");
-            Assert.IsTrue(GuidManager.Register(SpawnGuid, spawned));
+            GameObject target = AddRegistryScene("Scene", SpawnGuid)[0];
             var reference = new GuidReference(SpawnGuid);
-            Assert.AreSame(spawned, reference.GameObject);
+            Assert.AreSame(target, reference.GameObject);
 
-            Assert.IsTrue(GuidManager.Unregister(SpawnGuid));
+            // The object stays, but nothing lists its GUID any more.
+            Object.DestroyImmediate(target.scene.GetRootGameObjects()[0].GetComponent<GuidRegistry>());
+            Assert.IsTrue(target, "The object went too.");
             Assert.IsNull(reference.GameObject, "The live object no longer has the GUID.");
-
-            Assert.IsTrue(GuidManager.Register(SpawnGuid, spawned));
-            Assert.AreSame(spawned, reference.GameObject);
             yield break;
         }
 
         [UnityTest]
         public IEnumerator ManyReferences_LeaveNothingInTheLookup()
         {
-            GameObject spawned = CreateRuntimeObject("Spawned");
-            Assert.IsTrue(GuidManager.Register(SpawnGuid, spawned));
+            GameObject target = AddRegistryScene("Scene", SpawnGuid)[0];
             int watched = GuidLookup.WatchedCount;
 
             for (int i = 0; i < 100; i++)
             {
-                Assert.AreSame(spawned, new GuidReference(SpawnGuid).GameObject);
+                Assert.AreSame(target, new GuidReference(SpawnGuid).GameObject);
             }
 
             Assert.AreEqual(watched, GuidLookup.WatchedCount);
@@ -113,23 +102,20 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator Getter_FollowsItsGuid_ToAnotherObject()
         {
-            GameObject first = CreateRuntimeObject("First");
-            GameObject second = CreateRuntimeObject("Second");
-            GameObject third = CreateRuntimeObject("Third");
-            Assert.IsTrue(GuidManager.Register(SpawnGuid, first));
+            GameObject first = AddRegistryScene("First", SpawnGuid)[0];
             var reference = new GuidReference(SpawnGuid);
             Assert.AreSame(first, reference.GameObject);
 
             // Not read in between, so only the version tells the reference.
-            Assert.IsTrue(GuidManager.Unregister(SpawnGuid));
-            Assert.IsTrue(GuidManager.Register(SpawnGuid, second));
+            Object.DestroyImmediate(first.scene.GetRootGameObjects()[0].GetComponent<GuidRegistry>());
+            GameObject second = AddRegistryScene("Second", SpawnGuid)[0];
             Assert.AreSame(second, reference.GameObject, "The first object is still alive, but lost the GUID.");
 
             // A callback already sees the change it's called for.
             GameObject seen = null;
             GuidManager.ResolveGuid(SpawnGuid, () => seen = reference.GameObject);
             Object.DestroyImmediate(second);
-            Assert.IsTrue(GuidManager.Register(SpawnGuid, third));
+            GameObject third = AddRegistryScene("Third", SpawnGuid)[0];
             Assert.AreSame(third, seen);
             yield break;
         }
@@ -149,10 +135,9 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator SettingTheGuid_ResolvesTheNewTarget()
         {
-            GameObject first = CreateRuntimeObject("First");
-            GameObject second = CreateRuntimeObject("Second");
-            Assert.IsTrue(GuidManager.Register(SpawnGuid, first));
-            Assert.IsTrue(GuidManager.Register(OtherGuid, second));
+            GameObject[] targets = AddRegistryScene("Scene", SpawnGuid, OtherGuid);
+            GameObject first = targets[0];
+            GameObject second = targets[1];
             var reference = new GuidReference(SpawnGuid);
             Assert.AreSame(first, reference.GameObject);
 

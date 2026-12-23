@@ -24,15 +24,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTearDown]
         public IEnumerator TearDownScenes()
         {
-            for (int i = _scenes.Count - 1; i >= 0; i--)
-            {
-                if (_scenes[i].isLoaded)
-                {
-                    yield return SceneManager.UnloadSceneAsync(_scenes[i]);
-                }
-            }
-
-            _scenes.Clear();
+            // Destroyed first, so the scenes unloading after them also clear the lookup of objects that outlived theirs.
             foreach (Object created in _created)
             {
                 if (created)
@@ -42,13 +34,16 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
 
             _created.Clear();
-            AfterTearDown();
             yield return null;
-        }
+            for (int i = _scenes.Count - 1; i >= 0; i--)
+            {
+                if (_scenes[i].isLoaded)
+                {
+                    yield return SceneManager.UnloadSceneAsync(_scenes[i]);
+                }
+            }
 
-        /// <summary>Runs once the test's scenes are unloaded and its objects destroyed.</summary>
-        protected virtual void AfterTearDown()
-        {
+            _scenes.Clear();
         }
 
         /// <summary>Loads another copy of the runtime test scene, additively.</summary>
@@ -71,6 +66,28 @@ namespace EmreeDev.UnityGuidReference.Tests
             var go = new GameObject(name);
             _created.Add(go);
             return go;
+        }
+
+        /// <summary>
+        ///     A runtime scene whose registry lists each of <paramref name="guids" /> for a new object. Returns the objects.
+        /// </summary>
+        protected GameObject[] AddRegistryScene(string name, params GUID[] guids)
+        {
+            Scene scene = CreateRuntimeScene(name);
+            GameObject root = CreateRuntimeObject(GuidRegistry.ObjectName);
+            SceneManager.MoveGameObjectToScene(root, scene);
+            root.SetActive(false);
+            var registry = root.AddComponent<GuidRegistry>();
+            var targets = new GameObject[guids.Length];
+            for (int i = 0; i < guids.Length; i++)
+            {
+                targets[i] = CreateRuntimeObject($"{name}Target{i}");
+                SceneManager.MoveGameObjectToScene(targets[i], scene);
+                registry.entries.Add(new GuidRegistry.Entry { guid = guids[i].ToString(), target = targets[i] });
+            }
+
+            root.SetActive(true);
+            return targets;
         }
 
         /// <summary>Destroys <paramref name="obj" /> after the test, such as a scene object moved to DontDestroyOnLoad.</summary>
