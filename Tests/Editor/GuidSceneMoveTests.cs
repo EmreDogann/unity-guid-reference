@@ -167,7 +167,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             MoveToScene(freed, second);
             MoveToScene(blocked, second);
             LogAssert.Expect(LogType.Warning,
-                new Regex(@"'Blocked' moved to scene 'Second', which already uses its GUID .* stays in scene 'First'"));
+                new Regex("'Blocked' moved to scene 'Second', where 'Holder' already has its GUID .* delete the other one, then save"));
             yield return null;
 
             Assert.AreEqual(2, secondRegistry.entries.Count, "The orphan wasn't replaced.");
@@ -178,6 +178,35 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreSame(blocked, GuidManager.ResolveGuid(blockedGuid));
             Assert.IsFalse(GuidUtility.RemoveGuid(blocked, blockedGuid));
             Assert.AreEqual(holder, GetEntry(second, blockedGuid).target, "Removing the moved object's GUID removed the holder's.");
+
+            // What the warning says to do.
+            Undo.DestroyObjectImmediate(holder);
+            yield return null;
+            Scene reopened = SaveAndReopen(second);
+            GameObject kept = FindRoot(reopened, "Blocked");
+            Assert.AreEqual(kept, GetEntry(reopened, blockedGuid).target);
+            Assert.AreSame(kept, GuidManager.ResolveGuid(blockedGuid));
+        }
+
+        /// <summary>No change event reports this move, so saving either scene has to take the GUID along.</summary>
+        [Test]
+        public void MoveFromCodeWithoutUndo_TakesTheGuidAlong_WhenEitherSceneIsSaved([Values("First", "Second")] string saved)
+        {
+            Scene first = CreateScene("First");
+            Scene second = CreateScene("Second", true);
+            GameObject mover = CreateGameObject(first, "Mover");
+            GUID guid = CreateGuid(mover);
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            SceneManager.MoveGameObjectToScene(mover, second);
+
+            Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetSceneByPath(ScenePath(saved))));
+
+            Assert.AreEqual(mover, GetEntry(second, guid).target);
+            CollectionAssert.IsEmpty(GuidRegistryUtility.FindRegistry(first).entries);
+            Scene other = saved == "First" ? second : first;
+            Assert.IsTrue(other.isDirty, "The other scene's file has the wrong entries, and nothing says it needs a save.");
+            Scene reopened = SaveAndReopen(second);
+            Assert.AreSame(FindRoot(reopened, "Mover"), GuidManager.ResolveGuid(guid));
         }
     }
 }

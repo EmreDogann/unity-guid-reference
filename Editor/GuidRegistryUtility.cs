@@ -38,8 +38,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
             };
 
-            // A registry is never inactive, so the scene file can't hold one that doesn't register.
-            EditorSceneManager.sceneSaving += (scene, _) => Activate(FindRegistry(scene));
+            EditorSceneManager.sceneSaving += (scene, _) => OnSceneSaving(scene);
 
             // Scene moves take GUIDs along, and deletes are warned about.
             ObjectChangeEvents.changesPublished += OnChangesPublished;
@@ -168,6 +167,18 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
+        private static void OnSceneSaving(Scene scene)
+        {
+            // A registry is never inactive, so the scene file can't hold one that doesn't register.
+            Activate(FindRegistry(scene));
+
+            // A move from code without Undo sends no change event, and the save would drop an entry left behind.
+            if (IsEditing)
+            {
+                MoveStrayEntries();
+            }
+        }
+
         /// <summary>
         ///     Moves each entry whose target is now in another scene to that scene's registry. An entry stays, with a
         ///     warning, if that registry already uses its GUID for another object.
@@ -181,28 +192,47 @@ namespace EmreeDev.UnityGuidReference.Editor
             using EditScope scope = Edit();
             foreach (GuidRegistry source in sources)
             {
-                Scene scene = source.gameObject.scene;
                 for (int i = source.entries.Count - 1; i >= 0; i--)
                 {
-                    GuidRegistry.Entry entry = source.entries[i];
-                    if (!SceneObjects.TryGetScene(entry.target, out Scene targetScene) || targetScene == scene ||
-                        EditorSceneManager.IsPreviewScene(targetScene) || !GUID.TryParse(entry.guid, out GUID guid))
+                    if (IsStray(source, source.entries[i]))
                     {
-                        continue;
+                        MoveStray(source, source.entries[i]);
                     }
-
-                    if (Put(GetOrCreateRegistry(targetScene), guid, entry.target) == PutResult.Refused)
-                    {
-                        Debug.LogWarning(
-                            $"[GuidRegistry] '{entry.label}' moved to scene '{targetScene.name}', which already uses " +
-                            $"its GUID {entry.guid} for another object. The GUID stays in scene '{scene.name}' and " +
-                            "is lost when that scene is saved.", entry.target);
-                        continue;
-                    }
-
-                    Remove(source, guid, entry.target);
                 }
             }
+        }
+
+        /// <summary>
+        ///     Whether the entry's target is in another scene than its registry.
+        /// </summary>
+        private static bool IsStray(GuidRegistry registry, GuidRegistry.Entry entry)
+        {
+            return SceneObjects.TryGetScene(entry.target, out Scene scene) && scene != registry.gameObject.scene &&
+                   !EditorSceneManager.IsPreviewScene(scene);
+        }
+
+        /// <summary>
+        ///     Moves a stray entry to its target's scene, or warns if the GUID is already used there for another object.
+        /// </summary>
+        private static void MoveStray(GuidRegistry source, GuidRegistry.Entry entry)
+        {
+            if (!GUID.TryParse(entry.guid, out GUID guid) || !SceneObjects.TryGetScene(entry.target, out Scene scene))
+            {
+                return;
+            }
+
+            using EditScope scope = Edit();
+            GuidRegistry destination = GetOrCreateRegistry(scene);
+            if (Put(destination, guid, entry.target) == PutResult.Refused)
+            {
+                Object holder = destination.entries.Find(other => other.guid == entry.guid && other.target).target;
+                Debug.LogWarning(
+                    $"[GuidRegistry] '{GetLabel(entry.target)}' moved to scene '{scene.name}', where '{GetLabel(holder)}' already has " +
+                    $"its GUID {entry.guid}. To keep the GUID on the moved object, delete the other one, then save.", entry.target);
+                return;
+            }
+
+            Remove(source, entry.guid, entry.target);
         }
 
         /// <summary>
@@ -379,7 +409,15 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <returns>False if there is no such entry.</returns>
         internal static bool Remove(GuidRegistry registry, GUID guid, Object target)
         {
-            int index = Find(registry.entries, guid.ToString(), target);
+            return Remove(registry, guid.ToString(), target);
+        }
+
+        /// <summary>
+        ///     Like <see cref="Remove(GuidRegistry, GUID, Object)" />, for text that may not be a valid GUID.
+        /// </summary>
+        internal static bool Remove(GuidRegistry registry, string guid, Object target)
+        {
+            int index = Find(registry.entries, guid, target);
             if (index < 0)
             {
                 return false;
@@ -456,7 +494,8 @@ namespace EmreeDev.UnityGuidReference.Editor
             return low;
         }
 
-        private static string GetLabel(Object target)
+        /// <summary>The object's hierarchy path, with its type if it's a component.</summary>
+        internal static string GetLabel(Object target)
         {
             if (!SceneObjects.GetGuidTarget(target, out _, out GameObject go))
             {
