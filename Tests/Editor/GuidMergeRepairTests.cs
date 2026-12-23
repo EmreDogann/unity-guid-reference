@@ -1,3 +1,4 @@
+using System.Collections;
 using System.IO;
 using System.Linq;
 using System.Text.RegularExpressions;
@@ -7,6 +8,8 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
@@ -67,6 +70,22 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
+        public void EntryWithoutAValidGuid_IsRemoved_WithAWarning()
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene);
+            GUID guid = CreateGuid(go);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
+            registry.entries.Add(new GuidRegistry.Entry { guid = "not a guid", target = go });
+            registry.entries.Add(new GuidRegistry.Entry());
+
+            LogAssert.Expect(LogType.Warning, new Regex(@"Removed 2 entries from scene 'TestScene'"));
+            Assert.AreEqual(2, GuidSceneRepair.RepairMerge(registry));
+
+            CollectionAssert.AreEqual(new[] { guid.ToString() }, registry.entries.Select(e => e.guid));
+        }
+
+        [Test]
         public void CleanRegistry_IsLeftAlone_AndUnsortedEntriesAreSorted()
         {
             Scene scene = CreateScene();
@@ -113,8 +132,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(1, Count(File.ReadAllText(path), guid.ToString()), "The save writes the repair.");
         }
 
-        [Test]
-        public void MergedFile_WithOneGuidOnTwoObjects_OpensAsItIs()
+        [UnityTest]
+        public IEnumerator MergedFile_WithOneGuidOnTwoObjects_OpensAsItIs_AndDeletingOneSolvesIt()
         {
             Scene scene = CreateScene();
             GameObject first = CreateGameObject(scene, "First");
@@ -129,6 +148,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             File.WriteAllText(path, File.ReadAllText(path).Replace(secondGuid.ToString(), firstGuid.ToString()));
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
 
+            LogAssert.Expect(LogType.Warning, new Regex(
+                @"1 GUID\(s\) in scene 'TestScene' are already registered by 'TestScene'[\s\S]*'(First|Second)' has the GUID of '(First|Second)' in 'TestScene'"));
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
 
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
@@ -138,6 +159,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.AreEqual(new[] { firstGuid }, GuidUtility.GetGuids(registry.entries[0].target));
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(registry.entries[1].target), "Only the first entry's object has the GUID.");
             Assert.IsFalse(scene.isDirty);
+
+            // What the warning says to do.
+            Object other = registry.entries[1].target;
+            Undo.DestroyObjectImmediate(registry.entries[0].target);
+            yield return null;
+            Assert.AreSame(other, GuidManager.ResolveGuid(firstGuid));
+            CollectionAssert.IsEmpty(DeleteWarnings, "The delete warned about a GUID that still resolves.");
         }
 
         private static int Count(string text, string value)

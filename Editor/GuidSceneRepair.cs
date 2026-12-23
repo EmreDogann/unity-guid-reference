@@ -22,6 +22,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     ///             In the case of something like a version control merge, a GUID listed twice for one object becomes
     ///             one entry. One GUID listed on two objects is left for the user to resolve.
     ///         </item>
+    ///         <item>An entry whose text isn't a GUID is removed, since nothing can refer to it.</item>
     ///         <item>A scene's second registry is folded into its first.</item>
     ///     </list>
     /// </summary>
@@ -153,7 +154,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Warns about the GUIDs an opened scene shares with another, and its entries with no valid GUID.
+        ///     Warns about the GUIDs an opened scene shares with another, or lists on several objects.
         /// </summary>
         private static void WarnOpened(Scene opened)
         {
@@ -161,39 +162,41 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 WarnShared(registry, opened);
             }
-
-            GuidRegistry openedRegistry = GuidRegistryUtility.FindRegistry(opened);
-            if (openedRegistry)
-            {
-                GuidLookup.WarnInvalid(openedRegistry, new GuidIndex().Build(openedRegistry.entries));
-            }
         }
 
         /// <summary>
-        ///     Warns if the registry lost GUIDs to another scene, where either of the two scenes is the opened one.
+        ///     Warns if the registry's objects share GUIDs with others that have them, where either scene is the opened one.
         /// </summary>
         private static void WarnShared(GuidRegistry registry, Scene opened)
         {
+            const int maxNamed = 10;
             Scene scene = registry.gameObject.scene;
-            int lost = 0;
+            var pairs = new List<string>();
             string winner = null;
-            foreach ((GUID guid, _) in GuidLookup.GetDuplicates(registry))
+            Object context = null;
+
+            // From the entries, because the index holds only the first object of a GUID.
+            foreach (GuidRegistry.Entry entry in registry.entries)
             {
-                GuidLookup.TryResolve(guid, out Object holder);
-                if (SceneObjects.TryGetScene(holder, out Scene holderScene) && (scene == opened || holderScene == opened))
+                if (entry.target && GUID.TryParse(entry.guid, out GUID guid) && GuidLookup.TryResolve(guid, out Object holder) &&
+                    holder != entry.target && SceneObjects.TryGetScene(holder, out Scene holderScene) &&
+                    (scene == opened || holderScene == opened))
                 {
-                    lost++;
                     winner ??= holderScene.name;
+                    context ??= entry.target;
+                    pairs.Add($"'{GuidRegistryUtility.GetLabel(entry.target)}' has the GUID of '{GuidRegistryUtility.GetLabel(holder)}' in '{holderScene.name}'");
                 }
             }
 
-            if (lost > 0)
+            if (pairs.Count == 0)
             {
-                Debug.LogWarning(
-                    $"[GuidRegistry] {lost} GUID(s) in scene '{scene.name}' are already registered by '{winner}'. " +
-                    "The first scene in the Hierarchy keeps them, and these were skipped.",
-                    registry);
+                return;
             }
+
+            string more = pairs.Count > maxNamed ? $"\n\u2026 and {pairs.Count - maxNamed} more" : "";
+            Debug.LogWarning(
+                $"[GuidRegistry] {pairs.Count} GUID(s) in scene '{scene.name}' are already registered by '{winner}', whose objects keep " +
+                $"them. If you delete one of the two objects, the other has the GUID:\n{string.Join("\n", pairs.Take(maxNamed))}{more}", context);
         }
 
         /// <summary>
@@ -237,9 +240,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Repairs potential remnants of a merge: sorts the entries, merges ones that give one object the same
-        ///     GUID twice, and drops orphans that share a GUID with a live entry. A GUID on two different objects is
-        ///     ambiguous, so the user has to resolve it.
+        ///     Repairs potential remnants of a merge: removes entries with no valid GUID, sorts the rest, merges ones that
+        ///     give one object the same GUID twice, and drops orphans that share a GUID with a live entry. A GUID on two
+        ///     different objects is ambiguous, so the user has to resolve it.
         /// </summary>
         /// <returns>
         ///     The number of entries removed. Also 0 when the entries were only sorted.
@@ -247,6 +250,13 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static int RepairMerge(GuidRegistry registry)
         {
             List<GuidRegistry.Entry> entries = registry.entries;
+            int invalid = entries.RemoveAll(entry => !GUID.TryParse(entry.guid, out _));
+            if (invalid > 0)
+            {
+                Debug.LogWarning($"[GuidRegistry] Removed {invalid} entries from scene '{registry.gameObject.scene.name}', because " +
+                                 "their text isn't a GUID.", registry);
+            }
+
             bool sorted = true;
             bool repeats = false;
             for (int i = 1; i < entries.Count; i++)
@@ -256,7 +266,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 repeats |= order == 0;
             }
 
-            return sorted && !repeats ? 0 : SortAndDeduplicate(registry);
+            return invalid + (sorted && !repeats ? 0 : SortAndDeduplicate(registry));
         }
 
         /// <summary>
