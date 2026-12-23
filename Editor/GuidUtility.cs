@@ -19,16 +19,12 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal const string DontSaveMessage = "This object isn't saved with its scene (uses HideFlags.DontSaveInEditor), so it can't have a GUID.";
         internal const string UntitledSceneMessage = "Save the scene to create GUIDs.";
         internal const string NoIdentityMessage = "This object has no stable identity yet. Save the scene and try again.";
+        internal const string PlayModeMessage = "GUIDs can't be created while playing.";
 
         /// <summary>
         ///     Whether the object is the kind that can ever have a GUID: a GameObject or component in a scene, not in
         ///     Prefab Mode, and not the registry. <see cref="CanCreateGuid" /> adds the checks on its current state.
         /// </summary>
-        internal static bool IsEligible(Object obj, out string reason)
-        {
-            return IsEligible(obj, out _, out _, out reason);
-        }
-
         private static bool IsEligible(Object obj, out Object target, out GameObject go, out string reason)
         {
             if (!SceneObjects.GetGuidTarget(obj, out target, out go))
@@ -74,10 +70,10 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
-            // While playing, the GUID isn't saved, so the object doesn't have to be either.
-            if (Application.isPlaying)
+            if (!GuidRegistryUtility.IsEditing)
             {
-                return true;
+                reason = PlayModeMessage;
+                return false;
             }
 
             if (((target.hideFlags | go.hideFlags) & HideFlags.DontSaveInEditor) != 0)
@@ -103,69 +99,51 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Gives the object a GUID if it has none: its deterministic one, written to its scene's registry (taking back
-        ///     an orphan that holds it). While playing, it's a random one that lasts until Play Mode ends.
+        ///     The object's main GUID, created if it has none: its deterministic one, written to its scene's registry
+        ///     (taking back an orphan of the same type that holds it). Edit Mode only.
         /// </summary>
         internal static bool TryCreateGuid(Object obj, out GUID guid, out string reason)
         {
-            using (new UndoGroup("Create GUID"))
-            {
-                return TryCreate(obj, out guid, out reason);
-            }
+            return TryCreateGuid(obj, out guid, out reason, true);
         }
 
-        /// <summary>
-        ///     Creates the missing GUIDs of several objects in one Undo step, and logs why an object can't have one.
-        /// </summary>
-        internal static void CreateGuids(params Object[] objects)
-        {
-            // The lookup doesn't change inside the scope, so an object and its Transform would each get a GUID.
-            var seen = new HashSet<Object>();
-            using (new UndoGroup("Create GUIDs"))
-            using (GuidRegistryUtility.Edit())
-            {
-                foreach (Object obj in objects)
-                {
-                    if (SceneObjects.GetGuidTarget(obj, out Object target, out _) && !seen.Add(target))
-                    {
-                        continue;
-                    }
-
-                    if (!TryCreate(obj, out _, out string reason))
-                    {
-                        Debug.LogWarning($"Create GUID: {reason}", obj);
-                    }
-                }
-            }
-        }
-
-        private static bool TryCreate(Object obj, out GUID guid, out string reason)
+        /// <param name="ownUndoStep">False to record into the current Undo group, or into none in an edit scope without Undo.</param>
+        internal static bool TryCreateGuid(Object obj, out GUID guid, out string reason, bool ownUndoStep)
         {
             guid = default;
-            if (!CanCreateGuid(obj, out Object target, out GameObject go, out reason))
+            if (!IsEligible(obj, out Object target, out GameObject go, out reason))
             {
                 return false;
             }
 
+            // An object that already has a GUID needs nothing else, also in an untitled scene or while playing.
             if (TryGetMainGuid(target, out guid))
             {
                 return true;
             }
 
-            if (Application.isPlaying)
+            if (!CanCreateGuid(obj, out reason))
             {
-                guid = GuidManager.Register(target);
-                return true;
+                return false;
             }
 
-            // The first hash that isn't all zero and that no live object holds.
-            GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(go.scene);
-            uint salt = 0;
-            do
+            UndoGroup? group = ownUndoStep ? new UndoGroup("Create GUID") : null;
+            try
             {
-                guid = ComputeHash(target, salt++);
-            } while (guid == default || GuidRegistryUtility.Put(registry, guid, target) is not
-                         (GuidRegistryUtility.PutResult.Added or GuidRegistryUtility.PutResult.TookOrphan));
+                // The first hash that isn't all zero and that no live object or orphan of another type holds.
+                GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(go.scene);
+                uint salt = 0;
+                do
+                {
+                    guid = ComputeHash(target, salt++);
+                } while (guid == default || GuidRegistryUtility.IsLostByAnotherType(registry, guid, target) ||
+                         GuidRegistryUtility.Put(registry, guid, target) is not
+                             (GuidRegistryUtility.PutResult.Added or GuidRegistryUtility.PutResult.TookOrphan));
+            }
+            finally
+            {
+                group?.Dispose();
+            }
 
             return true;
         }
@@ -195,61 +173,19 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Whether the GUID can be removed now: while playing, scene GUIDs can't.
+        ///     Removes one of the object's GUIDs from its scene's registry. Edit Mode only.
         /// </summary>
-        internal static bool CanRemoveGuid(GUID guid)
-        {
-            return !Application.isPlaying || GuidLookup.IsTransient(guid);
-        }
-
-        /// <summary>
-        ///     Removes one of the object's GUIDs from its scene's registry, or while playing, from the transient index.
-        /// </summary>
-        /// <returns>
-        ///     False if <see cref="CanRemoveGuid" /> doesn't allow it, or the GUID isn't stored there for this object.
-        /// </returns>
+        /// <returns>False while playing, or if the GUID isn't stored there for this object.</returns>
         internal static bool RemoveGuid(Object obj, GUID guid)
         {
             if (!SceneObjects.GetGuidTarget(obj, out Object target, out GameObject go) ||
-                !GuidLookup.ResolvesTo(guid, target) || !CanRemoveGuid(guid))
+                !GuidLookup.ResolvesTo(guid, target) || !GuidRegistryUtility.IsEditing)
             {
                 return false;
             }
 
-            if (Application.isPlaying)
-            {
-                return GuidLookup.Unregister(guid);
-            }
-
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(go.scene);
             return registry && GuidRegistryUtility.Remove(registry, guid, target);
-        }
-
-        /// <summary>
-        ///     Removes every GUID of the objects that <see cref="CanRemoveGuid" /> allows, in one Undo step.
-        /// </summary>
-        /// <returns>
-        ///     The number of guids removed.
-        /// </returns>
-        internal static int RemoveAllGuids(params Object[] objects)
-        {
-            int removed = 0;
-            using (new UndoGroup("Remove All GUIDs"))
-            using (GuidRegistryUtility.Edit())
-            {
-                foreach (Object obj in objects)
-                {
-                    foreach (GUID guid in GetGuids(obj))
-                    {
-                        if (RemoveGuid(obj, guid))
-                        {
-                            removed++;
-                        }
-                    }
-                }
-            }
-
-            return removed;
         }
 
         /// <summary>

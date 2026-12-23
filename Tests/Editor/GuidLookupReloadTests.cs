@@ -26,7 +26,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         private const string Key = "GuidLookupReloadTests.";
         private const string ReloadMarker = Key + "Reloading";
 
-        /// <summary>Registered from code in Play Mode, so Edit Mode must not see them.</summary>
+        /// <summary>Only for Play Mode, so Edit Mode must not see them.</summary>
         private static readonly GUID PlayGuid = GuidTestFixture.Parse("c0de0000000000000000000000000003");
 
         private static readonly GUID KeptGuid = GuidTestFixture.Parse("c0de0000000000000000000000000004");
@@ -146,18 +146,29 @@ namespace EmreeDev.UnityGuidReference.Tests
             if (EditorApplication.isPlaying)
             {
                 yield return null;
-                var sceneObject = new GameObject("Play");
+
+                // An object that outlives its scene keeps its GUID while playing.
+                Scene departing = SceneManager.CreateScene("Departing");
                 var kept = new GameObject("Kept");
+                var root = new GameObject(GuidRegistry.ObjectName);
+                SceneManager.MoveGameObjectToScene(kept, departing);
+                SceneManager.MoveGameObjectToScene(root, departing);
+                root.SetActive(false);
+                root.AddComponent<GuidRegistry>().entries.Add(new GuidRegistry.Entry { guid = KeptGuid.ToString(), target = kept });
+                root.SetActive(true);
                 Object.DontDestroyOnLoad(kept);
-                Assert.IsTrue(GuidManager.Register(PlayGuid, sceneObject));
-                Assert.IsTrue(GuidManager.Register(KeptGuid, kept));
+                yield return SceneManager.UnloadSceneAsync(departing);
+                SessionState.SetBool(Key + "keptInPlay", GuidManager.ResolveGuid(KeptGuid) == kept);
+                GuidManager.Register(PlayGuid, new GameObject("Play"));
+
                 GuidManager.RemoveUnregisteredCallback(GuidTestFixture.Parse(Get("guid")),
                     () => SessionState.SetBool(Key + "callbackRan", true));
                 yield return new ExitPlayMode();
             }
 
-            bool playGuid = GuidManager.IsRegistered(PlayGuid);
+            bool keptInPlay = SessionState.GetBool(Key + "keptInPlay", false);
             bool keptGuid = GuidManager.IsRegistered(KeptGuid);
+            bool playGuid = GuidManager.IsRegistered(PlayGuid);
             int count = GuidLookup.Count;
             bool callbackRan = SessionState.GetBool(Key + "callbackRan", false);
 
@@ -168,9 +179,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             bool callbackRanInEditMode = SessionState.GetBool(Key + "callbackRan", false) && !callbackRan;
             CleanUp();
 
+            Assert.IsTrue(keptInPlay, "The DontDestroyOnLoad object lost its GUID with its scene.");
             var leaks = new List<string>();
+            if (keptGuid) leaks.Add("the GUID of a DontDestroyOnLoad object");
             if (playGuid) leaks.Add("a GUID registered in Play Mode");
-            if (keptGuid) leaks.Add("a GUID registered in Play Mode on a DontDestroyOnLoad object");
             if (count != 1) leaks.Add($"{count} GUIDs instead of its registry's one");
             if (callbackRan) leaks.Add("a Play Mode callback ran while leaving Play Mode");
             if (callbackRanInEditMode) leaks.Add("a Play Mode callback ran in Edit Mode");
@@ -178,7 +190,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [UnityTest]
-        public IEnumerator PlayMode_CreateGuid_LeavesTheRegistryAlone_AndEndsWithPlayMode()
+        public IEnumerator PlayMode_CreatesNoGuids_ButAssignsExistingOnes()
         {
             // Left over from a run that failed in Play Mode.
             if (!EditorApplication.isPlayingOrWillChangePlaymode && Get("stage") == "create")
@@ -199,41 +211,33 @@ namespace EmreeDev.UnityGuidReference.Tests
                 yield return null;
                 Check(() =>
                 {
-                    var cube = GuidManager.ResolveGuid<GameObject>(GuidTestFixture.Parse(Get("guid")));
+                    GUID guid = GuidTestFixture.Parse(Get("guid"));
+                    var cube = GuidManager.ResolveGuid<GameObject>(guid);
                     var collider = cube.GetComponent<BoxCollider>();
                     GuidRegistry registry = GuidRegistryUtility.FindRegistry(cube.scene);
                     string before = EditorJsonUtility.ToJson(registry);
 
-                    Assert.IsTrue(GuidUtility.TryCreateGuid(collider, out GUID created, out string reason), reason);
-                    SessionState.SetString(Key + "created", created.ToString());
-                    Assert.AreSame(collider, GuidManager.ResolveGuid(created));
-                    Assert.IsTrue(GuidUtility.TryCreateGuid(collider, out GUID again, out reason), reason);
-                    Assert.AreEqual(created, again, "Create GUID gave a second GUID.");
-                    Assert.AreEqual(before, EditorJsonUtility.ToJson(registry), "Create GUID wrote to the scene's registry.");
+                    Assert.IsFalse(GuidUtility.TryCreateGuid(collider, out _, out string reason));
+                    Assert.AreEqual(GuidUtility.PlayModeMessage, reason);
+                    Assert.IsTrue(GuidUtility.TryCreateGuid(cube, out GUID existing, out reason), reason);
+                    Assert.AreEqual(guid, existing);
 
-                    VisualElement popup = new GuidBadgePopup(new Object[] { collider }).CreateGUI();
-                    Assert.AreEqual("play mode", popup.Q<Label>(className: "guid-popup__tag")?.text);
-                    Assert.IsTrue(popup.Q<Button>(className: "guid-popup__remove").enabledSelf);
-
-                    // Edit Mode refuses an object that isn't saved.
-                    var unsaved = new GameObject("Unsaved") { hideFlags = HideFlags.DontSave };
-                    bool createdForUnsaved = GuidUtility.TryCreateGuid(unsaved, out GUID unsavedGuid, out reason);
-                    bool removed = GuidUtility.RemoveGuid(unsaved, unsavedGuid);
-                    Object.DestroyImmediate(unsaved);
-                    Assert.IsTrue(createdForUnsaved, reason);
-                    Assert.IsTrue(removed, "A GUID created while playing can't be removed.");
-                    Assert.IsFalse(GuidManager.IsRegistered(unsavedGuid));
+                    var holder = new GameObject("Holder").AddComponent<GuidReferenceHolder>();
+                    using var serializedObject = new SerializedObject(holder);
+                    Assert.IsFalse(GuidReferenceUtility.TryAssign(serializedObject.FindProperty(nameof(GuidReferenceHolder.colliderRef)), collider, out reason));
+                    Assert.AreEqual(GuidUtility.PlayModeMessage, reason);
+                    Assert.IsTrue(GuidReferenceUtility.TryAssign(serializedObject.FindProperty(nameof(GuidReferenceHolder.gameObjectRef)), cube, out reason), reason);
+                    Assert.AreEqual(guid, holder.gameObjectRef.Guid);
+                    Assert.AreEqual(before, EditorJsonUtility.ToJson(registry), "Playing wrote to the scene's registry.");
                 });
                 yield return new ExitPlayMode();
             }
 
             string failure = Get("failure");
-            bool createdResolves = GuidManager.IsRegistered(GuidTestFixture.Parse(Get("created")));
             bool sceneGuidResolves = GuidManager.ResolveGuid(GuidTestFixture.Parse(Get("guid")));
             CleanUp();
 
             Assert.IsEmpty(failure);
-            Assert.IsFalse(createdResolves, "The GUID outlived Play Mode.");
             Assert.IsTrue(sceneGuidResolves, "The scene's own GUID is gone.");
         }
 
@@ -265,13 +269,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                     string before = EditorJsonUtility.ToJson(registry);
 
                     Assert.IsFalse(GuidUtility.RemoveGuid(cube, guid));
-                    Assert.IsTrue(GuidManager.Register(PlayGuid, cube));
-                    Assert.AreEqual(1, GuidUtility.RemoveAllGuids(cube), "Only the GUID registered from code can go.");
                     CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(cube));
-
-                    VisualElement popup = new GuidBadgePopup(new Object[] { cube.transform }).CreateGUI();
-                    Assert.IsNull(popup.Q<Label>(className: "guid-popup__tag"), "A scene GUID has a tag.");
-                    Assert.IsFalse(popup.Q<Button>(className: "guid-popup__remove").enabledSelf);
 
                     Assert.Throws<InvalidOperationException>(() => GuidRegistryUtility.Put(registry, PlayGuid, cube));
                     Assert.Throws<InvalidOperationException>(() => GuidRegistryUtility.Remove(registry, guid, cube));
@@ -406,7 +404,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 SessionState.EraseString(Key + name);
             }
 
-            foreach (string name in new[] { "playCubeLive", "playCubeInPlayScene", "callbackRan", "resolvedOld", "referenceCleared" })
+            foreach (string name in new[] { "playCubeLive", "playCubeInPlayScene", "callbackRan", "resolvedOld", "referenceCleared", "keptInPlay" })
             {
                 SessionState.EraseBool(Key + name);
             }

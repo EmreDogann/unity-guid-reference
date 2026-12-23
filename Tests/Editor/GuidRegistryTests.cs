@@ -296,6 +296,34 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsNull(reference.GameObject);
         }
 
+        /// <summary>Registering the new registry for Undo ends the recording of the first, which the scope records again.</summary>
+        [Test]
+        public void EditScope_StillRecordsARegistry_AfterAnotherIsCreated()
+        {
+            Scene first = CreateScene("First");
+            Scene second = CreateScene("Second", true);
+            GameObject a = CreateGameObject(first, "A");
+            GameObject b = CreateGameObject(first, "B");
+            GameObject c = CreateGameObject(second, "C");
+            GuidRegistry firstRegistry = GuidRegistryUtility.GetOrCreateRegistry(first);
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            Undo.IncrementCurrentGroup();
+
+            using (new UndoGroup("Edit"))
+            using (GuidRegistryUtility.Edit())
+            {
+                GuidRegistryUtility.Put(firstRegistry, GuidA, a);
+                GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(second), GuidC, c);
+                GuidRegistryUtility.Put(firstRegistry, GuidB, b);
+            }
+
+            Undo.PerformUndo();
+            CollectionAssert.IsEmpty(firstRegistry.entries, "One undo left an entry.");
+            Undo.PerformRedo();
+            CollectionAssert.AreEqual(new[] { GuidA.ToString(), GuidB.ToString() }, firstRegistry.entries.Select(e => e.guid),
+                "One redo left out an entry.");
+        }
+
         [Test]
         public void Registry_SkipsOrphans()
         {

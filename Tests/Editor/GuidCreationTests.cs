@@ -161,6 +161,37 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(GuidManager.IsRegistered(hash));
         }
 
+        /// <summary>Unity gives a component the fileID of the last one added to its GameObject, if that was removed.</summary>
+        [Test]
+        public void Create_ForAReplacedComponent_TakesItsGuidBack_OnlyWithTheSameType([Values] bool sameType,
+            [Values] bool onPrefabInstance, [Values] bool reopen)
+        {
+            Scene scene = CreateScene();
+            GameObject go = onPrefabInstance
+                ? InstantiatePrefab(CreatePrefabAsset(new GameObject("Door"), "Door"), scene)
+                : CreateGameObject(scene, "Door");
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            var removed = Undo.AddComponent<BoxCollider>(go);
+            GUID guid = CreateGuid(removed);
+            Undo.DestroyObjectImmediate(removed);
+            if (reopen)
+            {
+                scene = SaveAndReopen(scene);
+                go = FindRoot(scene, "Door");
+            }
+
+            Collider added = sameType ? Undo.AddComponent<BoxCollider>(go) : Undo.AddComponent<SphereCollider>(go);
+            Assert.AreEqual(guid, GuidUtility.ComputeHash(added, 0), "Unity gave the new component another fileID.");
+            GUID addedGuid = CreateGuid(added);
+
+            Assert.AreEqual(GuidUtility.ComputeHash(added, sameType ? 0u : 1u), addedGuid);
+            scene = SaveAndReopen(scene);
+            added = FindRoot(scene, "Door").GetComponent<Collider>();
+            Assert.AreEqual(added, GuidManager.ResolveGuid(addedGuid));
+            Assert.AreEqual(sameType ? added : null, GuidManager.ResolveGuid(guid));
+            Assert.AreEqual(typeof(BoxCollider).FullName, GetEntry(scene, guid).typeName, "The removed one's entry changed.");
+        }
+
         [Test]
         public void Main_IsTheLowestGuid()
         {
@@ -199,76 +230,6 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
             Assert.AreEqual(low, main);
-        }
-
-        [Test]
-        public void RemoveAll_RemovesOnlyThatObjectsGuids_AsOneUndo()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            GameObject other = CreateGameObject(scene, "Other");
-            GUID first = CreateGuid(go);
-            GUID second = AddMergedGuid(scene, go);
-            GUID otherGuid = CreateGuid(other);
-
-            Assert.AreEqual(2, GuidUtility.RemoveAllGuids(go));
-            CollectionAssert.IsEmpty(GuidUtility.GetGuids(go));
-            CollectionAssert.AreEqual(new[] { otherGuid }, GuidUtility.GetGuids(other));
-
-            Undo.PerformUndo();
-            CollectionAssert.AreEquivalent(new[] { first, second }, GuidUtility.GetGuids(go));
-        }
-
-        [Test]
-        public void CreateGuids_ForASelection_RefreshesOnce_InOneUndoStep()
-        {
-            Scene scene = CreateScene();
-            GuidRegistryUtility.GetOrCreateRegistry(scene);
-            GameObject a = CreateGameObject(scene, "A");
-            GameObject b = CreateGameObject(scene, "B");
-            var collider = b.AddComponent<BoxCollider>();
-            Undo.IncrementCurrentGroup();
-
-            int version = GuidLookup.Version;
-            GuidUtility.CreateGuids(a, a.transform, b.transform, collider);
-
-            Assert.AreEqual(version + 1, GuidLookup.Version);
-            Assert.AreEqual(1, GuidUtility.GetGuids(a).Count, "A GameObject and its Transform are one target.");
-            Assert.AreEqual(1, GuidUtility.GetGuids(b).Count);
-            Assert.AreEqual(1, GuidUtility.GetGuids(collider).Count);
-
-            Undo.PerformUndo();
-            CollectionAssert.IsEmpty(GuidRegistryUtility.FindRegistry(scene).entries);
-        }
-
-        /// <summary>The second scene's registry is created between two edits of the first scene's.</summary>
-        [Test]
-        public void CreateAndRemoveGuids_AcrossTwoScenes_AreOneUndoStepEach()
-        {
-            Scene first = CreateScene("First");
-            Scene second = CreateScene("Second", true);
-            CreateGuid(CreateGameObject(first, "Existing"));
-            Object[] targets =
-            {
-                CreateGameObject(first, "A"), CreateGameObject(second, "B"), CreateGameObject(first, "C"), CreateGameObject(second, "D")
-            };
-            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
-            Undo.IncrementCurrentGroup();
-
-            GuidUtility.CreateGuids(targets);
-            Assert.IsTrue(System.Array.TrueForAll(targets, GuidUtility.HasGuid));
-            Assert.IsTrue(first.isDirty && second.isDirty);
-            Undo.PerformUndo();
-            Assert.IsFalse(System.Array.Exists(targets, GuidUtility.HasGuid), "One undo left a GUID.");
-            Assert.AreEqual(1, GuidRegistryUtility.FindRegistry(first).entries.Count);
-            Undo.PerformRedo();
-            Assert.IsTrue(System.Array.TrueForAll(targets, GuidUtility.HasGuid), "One redo left out a GUID.");
-
-            Undo.IncrementCurrentGroup();
-            Assert.AreEqual(4, GuidUtility.RemoveAllGuids(targets));
-            Assert.IsFalse(System.Array.Exists(targets, GuidUtility.HasGuid));
-            Undo.PerformUndo();
-            Assert.IsTrue(System.Array.TrueForAll(targets, GuidUtility.HasGuid), "One undo didn't bring every GUID back.");
         }
 
         [Test]
@@ -344,18 +305,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(GuidUtility.TryCreateGuid(registry.gameObject, out _, out reason));
             Assert.AreEqual(GuidUtility.RegistryMessage, reason);
             Assert.AreEqual(0, registry.entries.Count);
-        }
-
-        [Test]
-        public void ContextMenu_LeavesOutTransformAndRegistry()
-        {
-            Scene scene = CreateScene();
-            GameObject go = CreateGameObject(scene);
-            var collider = go.AddComponent<BoxCollider>();
-
-            Assert.IsTrue(GuidContextMenu.IsMenuTarget(collider));
-            Assert.IsFalse(GuidContextMenu.IsMenuTarget(go.transform));
-            Assert.IsFalse(GuidContextMenu.IsMenuTarget(GuidRegistryUtility.GetOrCreateRegistry(scene)));
         }
 
         [Test]

@@ -364,6 +364,16 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
+        ///     Whether an orphan holds <paramref name="guid" /> for an object of another type than <paramref name="target" />.
+        ///     A component can get the fileID, and so the hash, of one removed from the same GameObject.
+        /// </summary>
+        internal static bool IsLostByAnotherType(GuidRegistry registry, GUID guid, Object target)
+        {
+            int orphan = Find(registry.entries, guid.ToString(), null);
+            return orphan >= 0 && registry.entries[orphan].typeName != target.GetType().FullName;
+        }
+
+        /// <summary>
         ///     Removes the entry that lists <paramref name="guid" /> for <paramref name="target" />, or for null, an orphan's.
         /// </summary>
         /// <returns>False if there is no such entry.</returns>
