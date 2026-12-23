@@ -1,6 +1,4 @@
 using System;
-using System.Collections.Generic;
-using System.Linq;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEditor.UIElements;
@@ -34,14 +32,18 @@ namespace EmreeDev.UnityGuidReference.Editor
         private const string DisplayLabelClass = "unity-object-field-display__label";
         private const string DisplayIconClass = "unity-object-field-display__icon";
 
+        /// <summary>Unity's object picker window, which exists only while it's open.</summary>
+        private static readonly Type PickerType = typeof(EditorWindow).Assembly.GetType("UnityEditor.ObjectSelector");
+
         private readonly SerializedObject _serializedObject;
         private readonly string _path;
         private readonly HelpBox _help;
-        private readonly Button _createButton;
-
-        // The picked object that has no GUID yet; nothing is stored until Create GUID is clicked.
-        private Object _pending;
         private bool _refreshQueued;
+
+        // The picker sets the field's value for every object clicked in it, so only the last one is assigned.
+        private bool _waitingForPicker;
+        private Object _beforePicker;
+        private Object _picked;
 
         internal GuidReferenceField(SerializedProperty property, string label)
         {
@@ -52,14 +54,11 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             Field = new ObjectField(label) { objectType = TargetType, allowSceneObjects = true };
             Field.AddToClassList(ObjectField.alignedFieldUssClassName);
-            Field.RegisterValueChangedCallback(evt => Pick(evt.newValue));
+            Field.RegisterValueChangedCallback(OnValueChanged);
             Field.AddManipulator(new ContextualMenuManipulator(BuildContextMenu));
-            ReplaceSelector();
             Add(Field);
 
             _help = new HelpBox { style = { display = DisplayStyle.None } };
-            _createButton = new Button(CreatePendingGuid) { text = "Create GUID" };
-            _help.Add(_createButton);
             Add(_help);
 
             this.TrackPropertyValue(property, _ => QueueRefresh());
@@ -81,30 +80,6 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>The message under the field, or null when it's hidden.</summary>
         internal string Message => _help.style.display == DisplayStyle.None ? null : _help.text;
 
-        /// <summary>Whether the field offers Create GUID for a picked object.</summary>
-        internal bool OffersCreateGuid => Message != null && _createButton.style.display != DisplayStyle.None;
-
-        /// <summary>Clicks Create GUID.</summary>
-        internal void CreatePendingGuid()
-        {
-            SerializedProperty property = FindProperty();
-            if (property == null || !_pending)
-            {
-                return;
-            }
-
-            if (GuidReferenceUtility.TryCreateAndAssign(property, _pending, out string reason))
-            {
-                _pending = null;
-                HideMessage();
-                Refresh();
-            }
-            else
-            {
-                ShowMessage(reason, HelpBoxMessageType.Error, false);
-            }
-        }
-
         /// <summary>Picks <paramref name="obj" /> as dragging it onto the field does, even if the field already shows it.</summary>
         internal void SetValue(Object obj)
         {
@@ -112,9 +87,50 @@ namespace EmreeDev.UnityGuidReference.Editor
             Pick(obj);
         }
 
+        private void OnValueChanged(ChangeEvent<Object> evt)
+        {
+            if (!IsPickerOpen())
+            {
+                Pick(evt.newValue);
+                return;
+            }
+
+            _picked = evt.newValue;
+            if (_waitingForPicker)
+            {
+                return;
+            }
+
+            _waitingForPicker = true;
+            _beforePicker = evt.previousValue;
+            schedule.Execute(() =>
+            {
+                if (IsPickerOpen())
+                {
+                    return;
+                }
+
+                _waitingForPicker = false;
+
+                // A canceled picker puts the old value back, which for a target in an unloaded scene is null.
+                if (_picked == _beforePicker)
+                {
+                    Refresh();
+                }
+                else
+                {
+                    Pick(_picked);
+                }
+            }).Every(100).Until(() => !_waitingForPicker);
+        }
+
+        private static bool IsPickerOpen()
+        {
+            return PickerType != null && Resources.FindObjectsOfTypeAll(PickerType).Length > 0;
+        }
+
         private void Pick(Object obj)
         {
-            _pending = null;
             HideMessage();
             SerializedProperty property = FindProperty();
             if (property == null)
@@ -122,23 +138,24 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            if (GuidReferenceUtility.TryAssign(property, obj, out string reason, out bool needsGuid))
+            bool hadGuid = !obj || GuidUtility.HasGuid(obj);
+            if (!GuidReferenceUtility.TryAssign(property, obj, out string reason))
             {
-                Refresh();
-                return;
+                ShowMessage(reason, HelpBoxMessageType.Error);
+            }
+            else if (!hadGuid && SceneObjects.TryGetScene(obj, out Scene scene) && scene != GetOwnerScene())
+            {
+                // Otherwise it's easy to save only the scene with the reference, and lose the GUID it refers to.
+                ShowMessage($"'{obj.name}' got a GUID in scene '{scene.name}'. Save that scene too.", HelpBoxMessageType.Info);
             }
 
-            if (needsGuid)
-            {
-                // The field keeps showing the picked object, with the button that creates its GUID.
-                _pending = obj;
-                bool canCreate = GuidUtility.CanCreateGuid(obj, out string refusal);
-                ShowMessage(canCreate ? reason : $"{reason} {refusal}", HelpBoxMessageType.Info, canCreate);
-                return;
-            }
-
-            ShowMessage(reason, HelpBoxMessageType.Error, false);
             Refresh();
+        }
+
+        /// <summary>The scene of the object that has the reference, or none for an asset.</summary>
+        private Scene GetOwnerScene()
+        {
+            return _serializedObject.targetObject is Component component ? component.gameObject.scene : default;
         }
 
         private void QueueRefresh()
@@ -160,7 +177,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal void Refresh()
         {
             SerializedProperty property = FindProperty();
-            if (property == null || _pending)
+            if (property == null || _waitingForPicker)
             {
                 return;
             }
@@ -201,37 +218,16 @@ namespace EmreeDev.UnityGuidReference.Editor
                 : $"GUID {guid}. Open {(sceneAsset ? sceneAsset.name : "its scene")} to resolve it.";
         }
 
-        private void ShowMessage(string text, HelpBoxMessageType type, bool offerCreate)
+        private void ShowMessage(string text, HelpBoxMessageType type)
         {
             _help.text = text;
             _help.messageType = type;
-            _createButton.style.display = offerCreate ? DisplayStyle.Flex : DisplayStyle.None;
             _help.style.display = DisplayStyle.Flex;
         }
 
         private void HideMessage()
         {
             _help.style.display = DisplayStyle.None;
-        }
-
-        /// <summary>Swaps Unity's object picker, which lists every scene object, for one that lists registry entries.</summary>
-        private void ReplaceSelector()
-        {
-            VisualElement selector = Field.Q(className: ObjectField.selectorUssClassName);
-            if (selector?.parent == null)
-            {
-                return;
-            }
-
-            selector.style.display = DisplayStyle.None;
-            var picker = new VisualElement { tooltip = "Pick an object that has a GUID, in the loaded scenes" };
-            picker.AddToClassList(ObjectField.selectorUssClassName);
-            picker.RegisterCallback<ClickEvent>(evt =>
-            {
-                evt.StopPropagation();
-                UnityEditor.PopupWindow.Show(picker.worldBound, new GuidTargetPicker(TargetType, Field.value, SetValue));
-            });
-            selector.parent.Add(picker);
         }
 
         private void BuildContextMenu(ContextualMenuPopulateEvent evt)
@@ -243,9 +239,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             GUID guid = GuidReferenceUtility.GetGuid(property);
-            evt.menu.AppendAction("Copy GUID", _ => EditorGUIUtility.systemCopyBuffer = guid.ToString(),
-                guid == default ? DropdownMenuAction.Status.Disabled : DropdownMenuAction.Status.Normal);
-
             SceneAsset sceneAsset = GuidReferenceUtility.GetCachedScene(property);
             string scenePath = sceneAsset ? AssetDatabase.GetAssetPath(sceneAsset) : null;
             bool canOpen = guid != default && scenePath != null && !SceneManager.GetSceneByPath(scenePath).isLoaded &&
@@ -253,7 +246,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             evt.menu.AppendAction("Open Scene Additively", _ => EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive),
                 canOpen ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
             evt.menu.AppendAction("Clear", _ => SetValue(null),
-                guid == default && !_pending ? DropdownMenuAction.Status.Disabled : DropdownMenuAction.Status.Normal);
+                guid == default ? DropdownMenuAction.Status.Disabled : DropdownMenuAction.Status.Normal);
         }
 
         /// <summary>The property this field draws, or null once its object or element is gone.</summary>

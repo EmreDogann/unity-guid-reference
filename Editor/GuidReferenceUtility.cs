@@ -35,50 +35,27 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Points the reference at <paramref name="obj" />'s main GUID, or clears it for null, and applies the change.
-        ///     Does nothing when the object has no GUID (<paramref name="needsGuid" />) or can never have one.
+        ///     Points the reference at <paramref name="obj" />'s main GUID, created if it has none, or clears it for null.
+        ///     The change is applied, in one Undo step with the GUID.
         /// </summary>
-        internal static bool TryAssign(SerializedProperty property, Object obj, out string reason, out bool needsGuid)
-        {
-            needsGuid = false;
-            if (!obj)
-            {
-                Clear(property);
-                property.serializedObject.ApplyModifiedProperties();
-                reason = null;
-                return true;
-            }
-
-            if (!GuidUtility.IsEligible(obj, out reason))
-            {
-                return false;
-            }
-
-            if (!GuidUtility.TryGetMainGuid(obj, out GUID guid))
-            {
-                needsGuid = true;
-                reason = $"'{obj.name}' has no GUID.";
-                return false;
-            }
-
-            Write(property, guid, obj);
-            property.serializedObject.ApplyModifiedProperties();
-            return true;
-        }
-
-        /// <summary>
-        ///     Creates <paramref name="obj" />'s GUID and points the reference at it.
-        /// </summary>
-        internal static bool TryCreateAndAssign(SerializedProperty property, Object obj, out string reason)
+        internal static bool TryAssign(SerializedProperty property, Object obj, out string reason)
         {
             using (new UndoGroup("Assign GUID Reference"))
             {
-                if (!GuidUtility.TryCreateGuid(obj, out GUID guid, out reason))
+                if (!obj)
+                {
+                    Clear(property);
+                    reason = null;
+                }
+                else if (GuidUtility.TryCreateGuid(obj, out GUID guid, out reason))
+                {
+                    Write(property, guid, obj);
+                }
+                else
                 {
                     return false;
                 }
 
-                Write(property, guid, obj);
                 property.serializedObject.ApplyModifiedProperties();
             }
 

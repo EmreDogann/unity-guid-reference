@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
+using System.Reflection;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
@@ -53,7 +54,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID main = AddMergedGuid(_targets, _cube);
             SerializedProperty property = Property(nameof(GuidReferenceHolder.gameObjectRef));
 
-            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, _cube, out string reason, out _), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, _cube, out string reason), reason);
 
             Assert.AreEqual(main, _holder.gameObjectRef.Guid, "New references use the lowest GUID.");
             Assert.AreEqual("Cube", GuidReferenceUtility.GetCachedName(property));
@@ -61,7 +62,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreSame(_cube, _holder.gameObjectRef.GameObject, "The reference doesn't resolve in the Editor.");
             Assert.AreEqual(main, new GuidReference(_cube).Guid, "A reference built in code uses the main GUID too.");
 
-            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, null, out reason, out _), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, null, out reason), reason);
             Assert.IsFalse(_holder.gameObjectRef.HasGuid);
             Assert.IsEmpty(GuidReferenceUtility.GetCachedName(property));
         }
@@ -83,21 +84,15 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void Assign_ObjectWithoutGuid_StoresNothing_UntilCreateGuid_ThenUndoesInOneStep()
+        public void Assign_ObjectWithoutGuid_CreatesIt_InOneUndoStep()
         {
             SerializedProperty property = Property(nameof(GuidReferenceHolder.colliderRef));
 
-            Assert.IsFalse(GuidReferenceUtility.TryAssign(property, _collider, out _, out bool needsGuid));
-            Assert.IsTrue(needsGuid);
-            Assert.IsFalse(_holder.colliderRef.HasGuid);
-            Assert.IsFalse(GuidUtility.HasGuid(_collider));
-            Assert.IsFalse(_owner.isDirty || _targets.isDirty, "Picking an object with no GUID changed a scene.");
-
-            Assert.IsTrue(GuidReferenceUtility.TryCreateAndAssign(property, _collider, out string reason), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, _collider, out string reason), reason);
             Assert.IsTrue(GuidUtility.TryGetMainGuid(_collider, out GUID guid));
             Assert.AreEqual(guid, _holder.colliderRef.Guid);
             Assert.AreSame(_collider, _holder.colliderRef.Component);
-            Assert.IsTrue(_owner.isDirty && _targets.isDirty);
+            Assert.IsTrue(_owner.isDirty && _targets.isDirty, "Both scenes need saving.");
 
             Undo.PerformUndo();
             Assert.IsFalse(_holder.colliderRef.HasGuid, "One undo leaves the reference set.");
@@ -114,8 +109,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject prefab = CreatePrefabAsset(new GameObject("Prefab"), "Prefab");
             SerializedProperty property = Property(nameof(GuidReferenceHolder.gameObjectRef));
 
-            Assert.IsFalse(GuidReferenceUtility.TryAssign(property, prefab, out string reason, out bool needsGuid));
-            Assert.IsFalse(needsGuid);
+            Assert.IsFalse(GuidReferenceUtility.TryAssign(property, prefab, out string reason));
             Assert.AreEqual(GuidUtility.AssetMessage, reason);
             Assert.IsFalse(_holder.gameObjectRef.HasGuid);
         }
@@ -128,8 +122,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID cubeGuid = CreateGuid(_cube);
             GUID colliderGuid = CreateGuid(_collider);
 
-            Assert.IsTrue(GuidReferenceUtility.TryAssign(Property("array.Array.data[1]"), _cube, out string reason, out _), reason);
-            Assert.IsTrue(GuidReferenceUtility.TryAssign(Property("list.Array.data[0]"), _collider, out reason, out _), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(Property("array.Array.data[1]"), _cube, out string reason), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(Property("list.Array.data[0]"), _collider, out reason), reason);
 
             CollectionAssert.AreEqual(new[] { default, cubeGuid, default }, _holder.array.Select(r => r.Guid));
             CollectionAssert.AreEqual(new[] { colliderGuid, default }, _holder.list.Select(r => r.Guid));
@@ -167,7 +161,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [UnityTest]
-        public IEnumerator Field_OffersCreateGuid_AndShowsAnUnloadedTarget()
+        public IEnumerator Field_CreatesTheGuid_AndShowsAnUnloadedTarget()
         {
             List<GuidReferenceField> fields = null;
             yield return WithInspector(found => fields = found);
@@ -175,13 +169,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             {
                 GuidReferenceField field = fields.Single(f => f.Path == "gameObjectRef");
                 field.SetValue(_cube);
-                Assert.IsTrue(field.OffersCreateGuid, field.Message);
-                Assert.IsFalse(_holder.gameObjectRef.HasGuid, "The field stored a reference before Create GUID.");
-
-                field.CreatePendingGuid();
-                Assert.IsNull(field.Message);
                 Assert.IsTrue(_holder.gameObjectRef.HasGuid);
                 Assert.AreSame(_cube, field.Field.value);
+                StringAssert.Contains("in scene 'Targets'. Save that scene too.", field.Message);
+
+                // An object that already has a GUID changes no other scene, so there's nothing to say.
+                field.SetValue(_cube);
+                Assert.IsNull(field.Message);
 
                 EditorSceneManager.SaveScene(_targets);
                 CloseScene(_targets);
@@ -201,8 +195,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         public IEnumerator CopiedScene_ClearsReferencesToItsOwnGuids_AndKeepsOthers()
         {
             GameObject local = CreateGameObject(_owner, "Local");
-            Assert.IsTrue(GuidReferenceUtility.TryCreateAndAssign(Property(nameof(GuidReferenceHolder.gameObjectRef)), local, out string reason), reason);
-            Assert.IsTrue(GuidReferenceUtility.TryCreateAndAssign(Property(nameof(GuidReferenceHolder.colliderRef)), _collider, out reason), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(Property(nameof(GuidReferenceHolder.gameObjectRef)), local, out string reason), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(Property(nameof(GuidReferenceHolder.colliderRef)), _collider, out reason), reason);
             _holder.array = new[] { new GuidReference(_holder.gameObjectRef.Guid) };
             GUID localGuid = _holder.gameObjectRef.Guid;
             GUID colliderGuid = _holder.colliderRef.Guid;
@@ -255,69 +249,65 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(guid.ToString(), holder.guid, "A string that isn't a reference was cleared.");
         }
 
-        [Test]
-        public void Picker_ListsObjectsWithGuids_UnderTheirParents()
+        /// <summary>Unity's picker sets the field's value for every object clicked in it, but only the last gets a GUID.</summary>
+        [UnityTest]
+        public IEnumerator Field_WaitsForThePickerToClose()
         {
-            GameObject parent = CreateGameObject(_targets, "Parent");
-            _cube.transform.SetParent(parent.transform);
-            CreateGameObject(_targets, "NoGuid");
-            CreateGuid(_cube);
-            CreateGuid(_collider);
-
-            List<GuidTargetPicker.Row> rows = GuidTargetPicker.BuildRows(typeof(GameObject));
-            Assert.AreEqual("None", rows[0].Label);
-            GuidTargetPicker.Row scene = rows.Single(r => r.IsScene);
-            Assert.AreEqual("Targets", scene.Label);
-            GuidTargetPicker.Row parentRow = scene.Children.Single();
-            Assert.AreEqual("Parent", parentRow.Label);
-            Assert.IsFalse(parentRow.Pickable, "A parent without a GUID can be picked.");
-            GuidTargetPicker.Row cubeRow = parentRow.Children.Single();
-            Assert.AreSame(_cube, cubeRow.Target);
-            Assert.IsTrue(cubeRow.Pickable);
-            Assert.IsEmpty(cubeRow.Children, "A GameObject field lists components.");
-
-            GuidTargetPicker.Row colliderCube = GuidTargetPicker.BuildRows(typeof(BoxCollider)).Single(r => r.IsScene)
-                .Children.Single().Children.Single();
-            Assert.IsFalse(colliderCube.Pickable, "A collider field offers the GameObject.");
-            Assert.AreSame(_collider, colliderCube.Children.Single().Target);
-            Assert.AreSame(_cube.transform,
-                GuidTargetPicker.BuildRows(typeof(Transform)).Single(r => r.IsScene).Children.Single().Children.Single().Target,
-                "A Transform field offers the GameObject's GUID.");
-        }
-
-        [Test]
-        public void Picker_LeavesOutAnObjectWhoseGuidResolvesElsewhere()
-        {
-            AddMergedGuid(_owner, _holder.gameObject);
-            AddMergedGuid(_targets, _cube);
-
-            List<GuidTargetPicker.Row> rows = GuidTargetPicker.BuildRows(typeof(GameObject));
-
-            GuidTargetPicker.Row scene = rows.Single(r => r.IsScene);
-            Assert.AreEqual("Owner", scene.Label);
-            Assert.AreSame(_holder.gameObject, scene.Children.Single().Target);
-        }
-
-        [Test]
-        public void Picker_Search_KeepsTheParentsOfMatches_AndTheChildrenOfMatchingParents()
-        {
-            GameObject parent = CreateGameObject(_targets, "Parent");
-            _cube.transform.SetParent(parent.transform);
-            CreateGuid(_collider);
-            List<GuidTargetPicker.Row> rows = GuidTargetPicker.BuildRows(typeof(BoxCollider));
-
-            string Labels(string query)
+            GameObject other = CreateGameObject(_targets, "Other");
+            List<GuidReferenceField> fields = null;
+            yield return WithInspector(found => fields = found);
+            try
             {
-                IEnumerable<string> Walk(IEnumerable<TreeViewItemData<GuidTargetPicker.Row>> items) =>
-                    items.SelectMany(item => new[] { item.data.Label }.Concat(Walk(item.children)));
-                return string.Join("/", Walk(GuidTargetPicker.ToItems(rows, query)));
-            }
+                GuidReferenceField field = fields.Single(f => f.Path == "gameObjectRef");
+                ShowPicker(field.Field);
+                field.Field.value = _cube;
+                field.Field.value = other;
+                Assert.IsFalse(GuidUtility.HasGuid(_cube) || GuidUtility.HasGuid(other), "Browsing the picker created a GUID.");
+                Assert.IsFalse(_holder.gameObjectRef.HasGuid);
 
-            Assert.AreEqual("None/Targets/Parent/Cube/Box Collider", Labels(""));
-            Assert.AreEqual("Targets/Parent/Cube/Box Collider", Labels("box"), "A search drops None and keeps the parents.");
-            Assert.AreEqual("Targets/Parent/Cube/Box Collider", Labels("CUBE"), "A matching parent keeps what's under it.");
-            Assert.AreEqual("", Labels("Targets"), "Scene names don't match on their own.");
-            Assert.AreEqual("", Labels("nothing"));
+                ClosePicker();
+                yield return WaitFor(() => _holder.gameObjectRef.HasGuid);
+                Assert.IsTrue(GuidUtility.TryGetMainGuid(other, out GUID guid));
+                Assert.AreEqual(guid, _holder.gameObjectRef.Guid);
+                Assert.IsFalse(GuidUtility.HasGuid(_cube));
+
+                // A canceled picker puts the old value back, and changes nothing.
+                ShowPicker(field.Field);
+                field.Field.value = _cube;
+                field.Field.value = other;
+                ClosePicker();
+                yield return WaitFor(() => false, 0.3);
+                Assert.AreEqual(guid, _holder.gameObjectRef.Guid);
+                Assert.IsFalse(GuidUtility.HasGuid(_cube));
+            }
+            finally
+            {
+                ClosePicker();
+                CloseWindows();
+            }
+        }
+
+        private static void ShowPicker(ObjectField field)
+        {
+            typeof(ObjectField).GetMethod("ShowObjectSelector", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(field, null);
+        }
+
+        private static void ClosePicker()
+        {
+            foreach (Object picker in Resources.FindObjectsOfTypeAll(typeof(EditorWindow).Assembly.GetType("UnityEditor.ObjectSelector")))
+            {
+                ((EditorWindow)picker).Close();
+            }
+        }
+
+        /// <summary>Waits until <paramref name="condition" /> holds, or <paramref name="seconds" /> have passed.</summary>
+        private static IEnumerator WaitFor(Func<bool> condition, double seconds = 2)
+        {
+            double end = EditorApplication.timeSinceStartup + seconds;
+            while (!condition() && EditorApplication.timeSinceStartup < end)
+            {
+                yield return null;
+            }
         }
 
         /// <summary>Shows the holder's inspector in a window and hands over its GUID reference fields once they're drawn.</summary>

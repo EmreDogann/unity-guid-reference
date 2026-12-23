@@ -75,7 +75,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Undo.IncrementCurrentGroup();
             SerializedProperty property = new SerializedObject(holder).FindProperty(nameof(GuidReferenceHolder.gameObjectRef));
-            Assert.IsTrue(GuidReferenceUtility.TryCreateAndAssign(property, cube, out string reason), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, cube, out string reason), reason);
             Assert.IsTrue(owner.isDirty, "The referencing scene isn't dirty.");
             Assert.IsTrue(targets.isDirty, "The target's scene isn't dirty.");
 
