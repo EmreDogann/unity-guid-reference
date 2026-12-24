@@ -124,12 +124,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistry.Entry plainEntry = registry.entries[0];
             Assert.AreEqual("Plain", ((GameObject)plainEntry.target).name);
             Assert.AreEqual(CachedTarget.DescribeEntry(GuidA, plainEntry.target), plainEntry.cachedTarget);
-            Assert.AreEqual("Plain", plainEntry.label);
             Assert.AreSame(plainEntry.target, GuidManager.ResolveGuid(GuidA), "The lookup resolves the reopened object.");
 
             GuidRegistry.Entry colliderEntry = registry.entries[1];
             Assert.IsInstanceOf<BoxCollider>(colliderEntry.target);
-            Assert.AreEqual("Plain \u00b7 BoxCollider", colliderEntry.label);
 
             var lid = (GameObject)registry.entries[2].target;
             Assert.AreEqual("Lid", lid.name);

@@ -154,7 +154,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(hash, CreateGuid(go));
             Assert.AreEqual((int)salt + 1, registry.entries.Count, "Create GUID added an entry.");
             Assert.AreEqual(go, GetEntry(scene, hash).target);
-            Assert.AreEqual("Kept", GetEntry(scene, hash).label, "The label is written again for the new target.");
 
             Undo.PerformUndo();
             Assert.IsFalse(GetEntry(scene, hash).target, "Undo leaves the entry an orphan again.");

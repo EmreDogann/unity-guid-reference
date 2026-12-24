@@ -142,7 +142,6 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             CollectionAssert.IsEmpty(GuidRegistryUtility.FindRegistry(first).entries);
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover));
-            Assert.AreEqual("Parent/Mover", GetEntry(untitled, guid).label, "The label has the new hierarchy path.");
 
             SaveSceneAs(untitled, "Second");
             Scene reopened = SaveAndReopen(untitled);

@@ -183,17 +183,16 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.GreaterOrEqual(start, 0, "The scene has no registry entries.");
             string[] entryLines = lines.Skip(start + 1).TakeWhile(line => line.StartsWith("  - ") || line.StartsWith("    ")).ToArray();
 
-            Assert.AreEqual(8, entryLines.Length, string.Join("\n", entryLines));
+            Assert.AreEqual(6, entryLines.Length, string.Join("\n", entryLines));
             var expected = new[]
             {
                 new Regex(@"^  - guid: [0-9a-f]{32}$"),
                 new Regex(@"^    target: \{fileID: \d+\}$"),
-                new Regex(@"^    cachedTarget: guidref/entry/[0-9a-f]{32}/[\w.]+/$"),
-                new Regex(@"^    label: .+$")
+                new Regex(@"^    cachedTarget: guidref/entry/[0-9a-f]{32}/[\w.]+/$")
             };
             for (int i = 0; i < entryLines.Length; i++)
             {
-                StringAssert.IsMatch(expected[i % 4].ToString(), entryLines[i]);
+                StringAssert.IsMatch(expected[i % expected.Length].ToString(), entryLines[i]);
             }
         }
     }

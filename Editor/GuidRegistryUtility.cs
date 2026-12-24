@@ -434,8 +434,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 guid = guid.ToString(),
                 target = target,
-                cachedTarget = CachedTarget.DescribeEntry(guid, target),
-                label = GetLabel(target)
+                cachedTarget = CachedTarget.DescribeEntry(guid, target)
             };
         }
 

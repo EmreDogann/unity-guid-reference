@@ -91,9 +91,6 @@ namespace EmreeDev.UnityGuidReference
 #if UNITY_EDITOR
             /// <summary>The line the Editor's CachedTarget writes.</summary>
             public string cachedTarget;
-
-            /// <summary>The target's hierarchy path and component type, written once at creation, for display only.</summary>
-            public string label;
 #endif
         }
     }
