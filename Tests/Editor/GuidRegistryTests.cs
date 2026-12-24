@@ -123,7 +123,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             GuidRegistry.Entry plainEntry = registry.entries[0];
             Assert.AreEqual("Plain", ((GameObject)plainEntry.target).name);
-            Assert.AreEqual(typeof(GameObject).FullName, plainEntry.typeName);
+            Assert.AreEqual(CachedTarget.DescribeEntry(GuidA, plainEntry.target), plainEntry.cachedTarget);
             Assert.AreEqual("Plain", plainEntry.label);
             Assert.AreSame(plainEntry.target, GuidManager.ResolveGuid(GuidA), "The lookup resolves the reopened object.");
 

@@ -1,0 +1,270 @@
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using EmreeDev.UnityGuidReference.Editor;
+using NUnit.Framework;
+using UnityEditor;
+using UnityEditor.PackageManager;
+using UnityEditor.SceneManagement;
+using UnityEngine;
+using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
+using PackageInfo = UnityEditor.PackageManager.PackageInfo;
+
+namespace EmreeDev.UnityGuidReference.Tests
+{
+    /// <summary>What the index finds, and that it follows every change.</summary>
+    public class GuidReferenceIndexTests : GuidTestFixture
+    {
+        private const string CacheFile = "Temp/GuidReferenceIndexTests.bin";
+
+        private Scene _targets;
+
+        [SetUp]
+        public void CreateTargets()
+        {
+            _targets = CreateScene("Targets");
+
+            // Imports only update an index that exists.
+            Assert.IsNotNull(GuidReferenceIndex.Current);
+        }
+
+        [TearDown]
+        public void DeleteCacheFile()
+        {
+            File.Delete(CacheFile);
+        }
+
+        /// <summary>Assigns a new object to the reference at <paramref name="path" />.</summary>
+        private GUID AssignNewTarget(Object holder, string path)
+        {
+            return Assign(holder, path, CreateGameObject(_targets, path));
+        }
+
+        private static GUID[] FindReferences(string path)
+        {
+            return GuidReferenceIndex.Current.Files.TryGetValue(path, out FileGuids file)
+                ? file.References.Select(target => target.Guid).ToArray()
+                : new GUID[0];
+        }
+
+        private static void AssertEqualsAFullBuild(string message = null)
+        {
+            AssertSame(GuidReferenceIndex.Build(), GuidReferenceIndex.Current, message);
+        }
+
+        private static void AssertSame(GuidReferenceIndex expected, GuidReferenceIndex actual, string message = null)
+        {
+            CollectionAssert.AreEquivalent(expected.Files.Keys, actual.Files.Keys, message);
+            foreach (KeyValuePair<string, FileGuids> file in expected.Files)
+            {
+                Assert.IsTrue(file.Value.HasSameContent(actual.Files[file.Key]), $"{message} {file.Key}");
+            }
+        }
+
+        private NestedReferenceHolder CreateHolder(Scene scene)
+        {
+            var holder = CreateGameObject(scene, "Holder").AddComponent<NestedReferenceHolder>();
+            holder.array = new[] { new GuidReference(), new GuidReference() };
+            holder.list = new List<GuidReference> { new GuidReference() };
+            holder.nestedList = new List<NestedReferenceHolder.Nested> { new NestedReferenceHolder.Nested() };
+            holder.node = new NestedReferenceHolder.Node { next = new NestedReferenceHolder.Node() };
+            return holder;
+        }
+
+        [Test]
+        public void Scene_ListsReferencesAtEveryDepth_AndItsRegistry()
+        {
+            Scene owner = CreateScene("Owner", true);
+            NestedReferenceHolder holder = CreateHolder(owner);
+            GUID[] guids = new[] { "array.Array.data[1]", "list.Array.data[0]", "nested.reference", "nestedList.Array.data[0].reference", "node.next.reference" }
+                .Select(path => AssignNewTarget(holder, path)).ToArray();
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+            CollectionAssert.AreEquivalent(guids, FindReferences(owner.path));
+            CollectionAssert.AreEquivalent(guids, GuidReferenceIndex.Current.Files[_targets.path].Registered);
+            CollectionAssert.AreEquivalent(guids,
+                GuidReferenceIndex.Current.GetTargets(AssetDatabase.GUIDFromAssetPath(_targets.path)).Select(target => target.Guid));
+            CollectionAssert.IsEmpty(GuidReferenceIndex.Current.GetTargets(AssetDatabase.GUIDFromAssetPath(owner.path)));
+            AssertEqualsAFullBuild();
+        }
+
+        /// <summary>An override only stores what differs from the prefab.</summary>
+        [Test]
+        public void PrefabOverride_KeepsItsWholeTarget_InTheSameSceneAsThePrefabs()
+        {
+            Scene owner = CreateScene("Owner", true);
+            GameObject prefab = CreatePrefabAsset(new GameObject("Crate", typeof(GuidReferenceHolder)), "Crate");
+            GUID inPrefab = AssignNewTarget(prefab.GetComponent<GuidReferenceHolder>(), "gameObjectRef");
+            AssetDatabase.SaveAssets();
+            var instance = InstantiatePrefab(prefab, owner).GetComponent<GuidReferenceHolder>();
+            GUID inOverride = AssignNewTarget(instance, "gameObjectRef");
+            instance.array = new[] { new GuidReference() };
+            GUID inArray = AssignNewTarget(instance, "array.Array.data[0]");
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+            CollectionAssert.AreEqual(new[] { inPrefab }, FindReferences(PrefabPath("Crate")));
+            CollectionAssert.AreEquivalent(new[] { inOverride, inArray }, FindReferences(owner.path));
+            foreach (CachedTarget target in GuidReferenceIndex.Current.Files[owner.path].References)
+            {
+                Assert.AreEqual(target.Guid, GuidHash.Compute(target.Scene, target.FileId, 0), "The override lost part of its target.");
+                Assert.AreEqual(Hash128.Compute("UnityEngine.GameObject"), target.Type);
+            }
+
+            AssertEqualsAFullBuild();
+        }
+
+        [Test]
+        public void Assets_AreIndexed_AlsoWhenTheyAreAlwaysBinary()
+        {
+            foreach (ScriptableObject asset in new ScriptableObject[]
+                         { ScriptableObject.CreateInstance<GuidReferenceAsset>(), ScriptableObject.CreateInstance<BinaryReferenceAsset>() })
+            {
+                string path = $"{TempFolder}/{asset.GetType().Name}.asset";
+                AssetDatabase.CreateAsset(asset, path);
+                GUID guid = AssignNewTarget(asset, "reference");
+                AssetDatabase.SaveAssets();
+
+                CollectionAssert.AreEqual(new[] { guid }, FindReferences(path), path);
+            }
+
+            AssertEqualsAFullBuild();
+        }
+
+        /// <summary>A team can keep part of its game in packages.</summary>
+        [Test]
+        public void PackageFiles_AreIndexed()
+        {
+            PackageInfo package = PackageInfo.FindForAssembly(typeof(GuidReferenceIndex).Assembly);
+            if (package.source != PackageSource.Local && package.source != PackageSource.Embedded)
+            {
+                Assert.Ignore("Unity can only save files in a local or embedded package.");
+            }
+
+            string path = $"{package.assetPath}/Tests/Editor/__GuidReferenceIndexTests.asset";
+            try
+            {
+                var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
+                AssetDatabase.CreateAsset(asset, path);
+                GUID guid = AssignNewTarget(asset, "reference");
+                AssetDatabase.SaveAssets();
+
+                CollectionAssert.AreEqual(new[] { guid }, FindReferences(path));
+                AssertEqualsAFullBuild();
+            }
+            finally
+            {
+                AssetDatabase.DeleteAsset(path);
+            }
+
+            CollectionAssert.IsEmpty(FindReferences(path));
+        }
+
+        [Test]
+        public void Index_FollowsEveryChange()
+        {
+            string folder = $"{TempFolder}/Folder";
+            AssetDatabase.CreateFolder(TempFolder, "Folder");
+            string path = $"{folder}/A.asset";
+            var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
+            AssetDatabase.CreateAsset(asset, path);
+            CollectionAssert.IsEmpty(FindReferences(path));
+
+            GUID first = AssignNewTarget(asset, "reference");
+            AssetDatabase.SaveAssets();
+            CollectionAssert.AreEqual(new[] { first }, FindReferences(path));
+
+            GUID second = AssignNewTarget(asset, "reference");
+            AssetDatabase.SaveAssets();
+            CollectionAssert.AreEqual(new[] { second }, FindReferences(path), "Changed");
+
+            string copy = $"{folder}/B.asset";
+            Assert.IsTrue(AssetDatabase.CopyAsset(path, copy));
+            CollectionAssert.AreEqual(new[] { second }, FindReferences(copy), "Copied");
+
+            // As version control does it.
+            File.WriteAllText(copy, File.ReadAllText(copy).Replace(second.ToString(), first.ToString()));
+            AssetDatabase.Refresh();
+            CollectionAssert.AreEqual(new[] { first }, FindReferences(copy), "Changed outside Unity");
+            CollectionAssert.AreEqual(new[] { second }, FindReferences(path));
+
+            string movedFolder = $"{TempFolder}/Moved";
+            Assert.IsEmpty(AssetDatabase.MoveAsset(folder, movedFolder));
+            CollectionAssert.IsEmpty(FindReferences(path), "The old path is still listed after a move.");
+            CollectionAssert.AreEqual(new[] { second }, FindReferences($"{movedFolder}/A.asset"), "Moved");
+            AssertEqualsAFullBuild("Moved");
+
+            Assign(AssetDatabase.LoadAssetAtPath<GuidReferenceAsset>($"{movedFolder}/A.asset"), "reference", null);
+            AssetDatabase.SaveAssets();
+            CollectionAssert.IsEmpty(FindReferences($"{movedFolder}/A.asset"), "Cleared");
+
+            Assert.IsTrue(AssetDatabase.DeleteAsset(movedFolder));
+            CollectionAssert.IsEmpty(FindReferences($"{movedFolder}/B.asset"), "Deleted with its folder");
+            AssertEqualsAFullBuild("Deleted");
+        }
+
+        /// <summary>Most projects have no use for the index yet, so an import must not read all their files.</summary>
+        [Test]
+        public void Import_WithoutAnIndex_DoesntBuildIt_AndDropsAnUnusableCache()
+        {
+            const string cache = "Library/GuidReferenceIndex.bin";
+            FieldInfo current = typeof(GuidReferenceIndex).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic);
+            current.SetValue(null, null);
+            File.WriteAllText(cache, "Another version's cache");
+
+            var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
+            AssetDatabase.CreateAsset(asset, $"{TempFolder}/A.asset");
+            GUID guid = AssignNewTarget(asset, "reference");
+            AssetDatabase.SaveAssets();
+            Assert.IsNull(current.GetValue(null));
+            Assert.IsFalse(File.Exists(cache));
+
+            CollectionAssert.AreEqual(new[] { guid }, FindReferences($"{TempFolder}/A.asset"));
+            Assert.IsTrue(File.Exists(cache), "The first use builds the index and its cache.");
+        }
+
+        [Test]
+        public void GetTargets_FollowsAChange()
+        {
+            var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
+            AssetDatabase.CreateAsset(asset, $"{TempFolder}/A.asset");
+            GUID scene = AssetDatabase.GUIDFromAssetPath(_targets.path);
+            CollectionAssert.IsEmpty(GuidReferenceIndex.Current.GetTargets(scene));
+
+            GUID guid = AssignNewTarget(asset, "reference");
+            AssetDatabase.SaveAssets();
+            CollectionAssert.AreEqual(new[] { guid }, GuidReferenceIndex.Current.GetTargets(scene).Select(target => target.Guid));
+
+            AssetDatabase.DeleteAsset($"{TempFolder}/A.asset");
+            CollectionAssert.IsEmpty(GuidReferenceIndex.Current.GetTargets(scene));
+        }
+
+        [Test]
+        public void Cache_GivesTheSameIndex_UnlessItsDamagedOrFromAnotherVersion()
+        {
+            Scene owner = CreateScene("Owner", true);
+            NestedReferenceHolder holder = CreateHolder(owner);
+            AssignNewTarget(holder, "nested.reference");
+            AssignNewTarget(holder, "list.Array.data[0]");
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            GuidReferenceIndex index = GuidReferenceIndex.Build();
+            Assert.IsNotEmpty(index.Files);
+
+            index.Save(CacheFile);
+            AssertSame(index, GuidReferenceIndex.Load(CacheFile));
+
+            byte[] bytes = File.ReadAllBytes(CacheFile);
+            File.WriteAllBytes(CacheFile, bytes.Take(bytes.Length - 5).ToArray());
+            Assert.IsNull(GuidReferenceIndex.Load(CacheFile), "Half a cache was loaded.");
+
+            // The version's first character.
+            bytes[1]++;
+            File.WriteAllBytes(CacheFile, bytes);
+            Assert.IsNull(GuidReferenceIndex.Load(CacheFile), "Another version's cache was loaded.");
+
+            File.Delete(CacheFile);
+            Assert.IsNull(GuidReferenceIndex.Load(CacheFile));
+        }
+    }
+}

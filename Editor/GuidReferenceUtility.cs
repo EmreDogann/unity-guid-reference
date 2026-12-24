@@ -29,9 +29,12 @@ namespace EmreeDev.UnityGuidReference.Editor
             return property.FindPropertyRelative(GuidReferenceBase.CachedNameField)?.stringValue;
         }
 
-        internal static SceneAsset GetCachedScene(SerializedProperty property)
+        /// <summary>The path of the target's scene, or null if that's unknown or gone.</summary>
+        internal static string GetCachedScenePath(SerializedProperty property)
         {
-            return property.FindPropertyRelative(GuidReferenceBase.CachedSceneField)?.objectReferenceValue as SceneAsset;
+            CachedTarget.TryParse(property.FindPropertyRelative(GuidReferenceBase.CachedTargetField)?.stringValue, out CachedTarget target);
+            string path = AssetDatabase.GUIDToAssetPath(target.Scene);
+            return AssetDatabase.AssetPathExists(path) ? path : null;
         }
 
         /// <summary>
@@ -65,18 +68,16 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static void Clear(SerializedProperty property)
         {
             property.FindPropertyRelative(GuidReferenceBase.GuidField).stringValue = string.Empty;
+            property.FindPropertyRelative(GuidReferenceBase.CachedTargetField).stringValue = string.Empty;
             property.FindPropertyRelative(GuidReferenceBase.CachedNameField).stringValue = string.Empty;
-            property.FindPropertyRelative(GuidReferenceBase.CachedSceneField).objectReferenceValue = null;
         }
 
         private static void Write(SerializedProperty property, GUID guid, Object obj)
         {
-            SceneObjects.TryGetScene(obj, out Scene scene);
             property.FindPropertyRelative(GuidReferenceBase.GuidField).stringValue = guid.ToString();
+            property.FindPropertyRelative(GuidReferenceBase.CachedTargetField).stringValue = CachedTarget.Describe(guid, obj);
             property.FindPropertyRelative(GuidReferenceBase.CachedNameField).stringValue =
                 EditorGUIUtility.ObjectContent(obj, obj.GetType()).text;
-            property.FindPropertyRelative(GuidReferenceBase.CachedSceneField).objectReferenceValue =
-                AssetDatabase.LoadAssetAtPath<SceneAsset>(scene.path);
         }
 
         /// <summary>

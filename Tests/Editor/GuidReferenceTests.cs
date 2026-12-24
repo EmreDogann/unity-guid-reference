@@ -58,13 +58,30 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.AreEqual(main, _holder.gameObjectRef.Guid, "New references use the lowest GUID.");
             Assert.AreEqual("Cube", GuidReferenceUtility.GetCachedName(property));
-            Assert.AreEqual(_targets.path, AssetDatabase.GetAssetPath(GuidReferenceUtility.GetCachedScene(property)));
+            Assert.AreEqual(_targets.path, GuidReferenceUtility.GetCachedScenePath(property));
             Assert.AreSame(_cube, _holder.gameObjectRef.GameObject, "The reference doesn't resolve in the Editor.");
             Assert.AreEqual(main, new GuidReference(_cube).Guid, "A reference built in code uses the main GUID too.");
 
             Assert.IsTrue(GuidReferenceUtility.TryAssign(property, null, out reason), reason);
             Assert.IsFalse(_holder.gameObjectRef.HasGuid);
             Assert.IsEmpty(GuidReferenceUtility.GetCachedName(property));
+            Assert.IsNull(GuidReferenceUtility.GetCachedScenePath(property));
+        }
+
+        [Test]
+        public void SettingTheGuidInCode_ForgetsTheOldTarget()
+        {
+            SerializedProperty property = Property(nameof(GuidReferenceHolder.gameObjectRef));
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, _cube, out string reason), reason);
+
+            _holder.gameObjectRef.Guid = _holder.gameObjectRef.Guid;
+            property.serializedObject.Update();
+            Assert.AreEqual("Cube", GuidReferenceUtility.GetCachedName(property), "The same GUID still has the same target.");
+
+            _holder.gameObjectRef.Guid = CreateGuid(_collider);
+            property.serializedObject.Update();
+            Assert.IsEmpty(GuidReferenceUtility.GetCachedName(property));
+            Assert.IsNull(GuidReferenceUtility.GetCachedScenePath(property));
         }
 
         /// <summary>The object's lowest GUID resolves to another scene's object, so it isn't its main one.</summary>

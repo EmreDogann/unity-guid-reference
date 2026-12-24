@@ -189,7 +189,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             added = FindRoot(scene, "Door").GetComponent<Collider>();
             Assert.AreEqual(added, GuidManager.ResolveGuid(addedGuid));
             Assert.AreEqual(sameType ? added : null, GuidManager.ResolveGuid(guid));
-            Assert.AreEqual(typeof(BoxCollider).FullName, GetEntry(scene, guid).typeName, "The removed one's entry changed.");
+            StringAssert.Contains(typeof(BoxCollider).FullName, GetEntry(scene, guid).cachedTarget, "The removed one's entry changed.");
         }
 
         [Test]

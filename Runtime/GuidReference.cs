@@ -13,20 +13,21 @@ namespace EmreeDev.UnityGuidReference
     {
         internal const string GuidField = nameof(guid);
 #if UNITY_EDITOR
+        internal const string CachedTargetField = nameof(cachedTarget);
         internal const string CachedNameField = nameof(cachedName);
-        internal const string CachedSceneField = nameof(cachedScene);
 #endif
 
         [SerializeField]
         private string guid;
 
 #if UNITY_EDITOR
+        /// <summary>The line the Editor's CachedTarget writes.</summary>
+        [SerializeField]
+        private string cachedTarget;
+
         /// <summary>The target as the field last showed it, for display while its scene isn't loaded.</summary>
         [SerializeField]
         private string cachedName;
-
-        [SerializeField]
-        private UnityEditor.SceneAsset cachedScene;
 #endif
 
         // The text that _guid was parsed from.
@@ -60,7 +61,19 @@ namespace EmreeDev.UnityGuidReference
                 Parse();
                 return _guid;
             }
-            set => guid = value == default ? string.Empty : value.ToString();
+            set
+            {
+                string text = value == default ? string.Empty : value.ToString();
+#if UNITY_EDITOR
+                if (text != guid)
+                {
+                    // They describe the old GUID's target.
+                    cachedTarget = string.Empty;
+                    cachedName = string.Empty;
+                }
+#endif
+                guid = text;
+            }
         }
 
         /// <summary>Whether the reference holds a GUID, resolved or not.</summary>

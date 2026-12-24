@@ -1,15 +1,20 @@
+using System;
+using System.Globalization;
+using System.IO;
+using System.Linq;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
     ///     Stress tests for what the Editor runs often or on large data: undo, scene moves, assigning a reference, the
-    ///     <see cref="RequiresGuidAttribute" /> hook and the repair on scene open.
+    ///     <see cref="RequiresGuidAttribute" /> hook, the repair on scene open and the reference index.
     ///     Explicit, so the normal runs stay fast. The time limits are generous, to catch a path that turned much
     ///     slower; the logged [Perf] lines carry the numbers.
     /// </summary>
@@ -158,6 +163,48 @@ namespace EmreeDev.UnityGuidReference.Tests
                 () => Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry)));
 
             Assert.Less(time, 10000, "The merge repair takes over 10 ms.");
+        }
+
+        /// <summary>The full build, an update after a save, and the cache.</summary>
+        [Test]
+        public void ReferenceIndex_StaysFast()
+        {
+            const int files = 400;
+            const int referencesPerFile = 25;
+            const string folder = "Temp/GuidReferenceIndexPerformance";
+            Directory.CreateDirectory(folder);
+            try
+            {
+                string filler = string.Concat(Enumerable.Range(0, 4000).Select(i => $"  m_LocalPosition: {{x: {i}, y: 0.5, z: -{i}}}\n"));
+                string[] paths = Enumerable.Range(0, files).Select(i => $"{folder}/{i}.prefab").ToArray();
+                for (int i = 0; i < files; i++)
+                {
+                    File.WriteAllText(paths[i], filler + string.Concat(Enumerable.Range(0, referencesPerFile).Select(n =>
+                        $"    cachedTarget: guidref/{Perf.MakeGuid(i + 1, n)}/{Perf.MakeGuid(1, n)}/{n + 1}/UnityEngine.GameObject/\n")) + filler);
+                }
+
+                string size = (paths.Sum(path => new FileInfo(path).Length) / 1000000).ToString(CultureInfo.InvariantCulture);
+                string setup = $"{files * referencesPerFile} references in {files} files of {size} MB together";
+                GuidReferenceIndex index = null;
+                double build = Perf.Measure($"Indexing {setup}", 1, () =>
+                {
+                    index = new GuidReferenceIndex();
+                    index.Update(paths, Array.Empty<string>());
+                });
+                Assert.AreEqual(files * referencesPerFile, index.Files.Values.Sum(file => file.References.Length));
+
+                double update = Perf.Measure($"Updating the index after one file, {setup}", 1, () => index.Update(paths.Take(1), Array.Empty<string>()));
+                double save = Perf.Measure($"Saving the index's cache, {setup}", 1, () => index.Save($"{folder}/Cache.bin"));
+                double load = Perf.Measure($"Loading the index's cache, {setup}", 1, () => GuidReferenceIndex.Load($"{folder}/Cache.bin"));
+
+                Assert.Less(build, 2000000, "Indexing takes over 2 s.");
+                Assert.Less(update, 20000, "Updating one file takes over 20 ms.");
+                Assert.Less(save + load, 100000, "Saving and loading the cache takes over 100 ms.");
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
         }
     }
 }

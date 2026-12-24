@@ -198,10 +198,11 @@ namespace EmreeDev.UnityGuidReference.Editor
         private void ShowUnresolved(SerializedProperty property, GUID guid)
         {
             string name = GuidReferenceUtility.GetCachedName(property);
-            SceneAsset sceneAsset = GuidReferenceUtility.GetCachedScene(property);
-            bool sceneLoaded = sceneAsset && SceneManager.GetSceneByPath(AssetDatabase.GetAssetPath(sceneAsset)).isLoaded;
+            string scenePath = GuidReferenceUtility.GetCachedScenePath(property);
+            string sceneName = System.IO.Path.GetFileNameWithoutExtension(scenePath);
+            bool sceneLoaded = scenePath != null && SceneManager.GetSceneByPath(scenePath).isLoaded;
             string target = string.IsNullOrEmpty(name) ? guid.ToString() : name;
-            string text = sceneLoaded || !sceneAsset ? $"{target} (missing)" : $"{target} (in {sceneAsset.name}, not loaded)";
+            string text = sceneLoaded || scenePath == null ? $"{target} (missing)" : $"{target} (in {sceneName}, not loaded)";
 
             if (Field.Q<Label>(className: DisplayLabelClass) is { } display)
             {
@@ -215,7 +216,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             Field.tooltip = sceneLoaded
                 ? $"GUID {guid} doesn't resolve: its object was deleted or lost its GUID."
-                : $"GUID {guid}. Open {(sceneAsset ? sceneAsset.name : "its scene")} to resolve it.";
+                : $"GUID {guid}. Open {sceneName ?? "its scene"} to resolve it.";
         }
 
         private void ShowMessage(string text, HelpBoxMessageType type)
@@ -239,8 +240,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             GUID guid = GuidReferenceUtility.GetGuid(property);
-            SceneAsset sceneAsset = GuidReferenceUtility.GetCachedScene(property);
-            string scenePath = sceneAsset ? AssetDatabase.GetAssetPath(sceneAsset) : null;
+            string scenePath = GuidReferenceUtility.GetCachedScenePath(property);
             bool canOpen = guid != default && scenePath != null && !SceneManager.GetSceneByPath(scenePath).isLoaded &&
                            !EditorApplication.isPlaying;
             evt.menu.AppendAction("Open Scene Additively", _ => EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive),

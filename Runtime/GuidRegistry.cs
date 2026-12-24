@@ -89,8 +89,8 @@ namespace EmreeDev.UnityGuidReference
             public Object target;
 
 #if UNITY_EDITOR
-            /// <summary>The target's type, for display only.</summary>
-            public string typeName;
+            /// <summary>The line the Editor's CachedTarget writes.</summary>
+            public string cachedTarget;
 
             /// <summary>The target's hierarchy path and component type, written once at creation, for display only.</summary>
             public string label;

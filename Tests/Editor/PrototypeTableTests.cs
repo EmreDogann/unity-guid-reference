@@ -188,7 +188,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             {
                 new Regex(@"^  - guid: [0-9a-f]{32}$"),
                 new Regex(@"^    target: \{fileID: \d+\}$"),
-                new Regex(@"^    typeName: [\w.]+$"),
+                new Regex(@"^    cachedTarget: guidref/entry/[0-9a-f]{32}/[\w.]+/$"),
                 new Regex(@"^    label: .+$")
             };
             for (int i = 0; i < entryLines.Length; i++)

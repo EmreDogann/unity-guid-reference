@@ -76,6 +76,15 @@ namespace EmreeDev.UnityGuidReference.Tests
             return guid;
         }
 
+        /// <summary>Assigns <paramref name="target" /> to the reference at <paramref name="path" />, as its field does.</summary>
+        protected static GUID Assign(Object holder, string path, Object target)
+        {
+            using var serializedObject = new SerializedObject(holder);
+            SerializedProperty property = serializedObject.FindProperty(path);
+            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, target, out string reason), reason);
+            return GuidReferenceUtility.GetGuid(property);
+        }
+
         internal static GUID Parse(string text)
         {
             return RuntimeTestData.Parse(text);

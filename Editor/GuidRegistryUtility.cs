@@ -400,7 +400,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static bool IsLostByAnotherType(GuidRegistry registry, GUID guid, Object target)
         {
             int orphan = Find(registry.entries, guid.ToString(), null);
-            return orphan >= 0 && registry.entries[orphan].typeName != target.GetType().FullName;
+            return orphan >= 0 && registry.entries[orphan].cachedTarget != CachedTarget.DescribeEntry(guid, target);
         }
 
         /// <summary>
@@ -434,7 +434,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 guid = guid.ToString(),
                 target = target,
-                typeName = target.GetType().FullName,
+                cachedTarget = CachedTarget.DescribeEntry(guid, target),
                 label = GetLabel(target)
             };
         }

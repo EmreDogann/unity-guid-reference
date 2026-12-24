@@ -198,8 +198,14 @@ namespace EmreeDev.UnityGuidReference.Editor
                 throw new System.ArgumentException("Only GameObjects and components have a hash.", nameof(target));
             }
 
-            GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
-            return GuidHash.Compute(sceneGuid, GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(target)), salt);
+            (GUID sceneGuid, ulong fileId) = GetHashInput(target, scene);
+            return GuidHash.Compute(sceneGuid, fileId, salt);
+        }
+
+        /// <summary>What the object's hash is made of, besides the salt.</summary>
+        internal static (GUID scene, ulong fileId) GetHashInput(Object target, Scene scene)
+        {
+            return (AssetDatabase.GUIDFromAssetPath(scene.path), GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(target)));
         }
     }
 }

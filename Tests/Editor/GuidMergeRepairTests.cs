@@ -121,7 +121,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(block.Success, "The entry's block wasn't found.");
             File.WriteAllText(path, file.Insert(block.Index, block.Value));
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-            Assert.AreEqual(2, Count(File.ReadAllText(path), guid.ToString()));
+            Assert.AreEqual(2, Count(File.ReadAllText(path), $"- guid: {guid}"));
 
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
 
@@ -129,7 +129,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(scene.isDirty, "Merge repairs stay in memory.");
 
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
-            Assert.AreEqual(1, Count(File.ReadAllText(path), guid.ToString()), "The save writes the repair.");
+            Assert.AreEqual(1, Count(File.ReadAllText(path), $"- guid: {guid}"), "The save writes the repair.");
         }
 
         [UnityTest]
