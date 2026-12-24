@@ -183,7 +183,9 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             GUID guid = GuidReferenceUtility.GetGuid(property);
-            Object resolved = guid == default ? null : GuidLookup.Resolve(guid, TargetType);
+            Object resolved = guid == default
+                ? null
+                : GuidLookup.Resolve(guid, TargetType, cachedTarget: GuidReferenceUtility.GetCachedTarget(property));
             Field.showMixedValue = property.hasMultipleDifferentValues;
             Field.SetValueWithoutNotify(resolved ? resolved : null);
             Field.tooltip = guid == default ? null : $"GUID {guid}";

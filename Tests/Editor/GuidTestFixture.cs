@@ -34,6 +34,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             DeleteTempFolder();
             AssetDatabase.CreateFolder("Assets", "__GuidTests");
 
+            // Unity gives a scene made at the same path the same asset GUID again.
+            ReferencedObjects.Forget();
+
             // A modal dialog would stop the test run.
             DeleteWarnings.Clear();
             UndoOnDeleteWarning = false;
@@ -120,6 +123,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             Assert.IsNotNull(registry, $"{scene.path} has no registry.");
             return registry.entries.Single(entry => entry.guid == guid.ToString());
+        }
+
+        /// <summary>Leaves the scene's GUIDs only in the references to them.</summary>
+        internal static void DestroyRegistry(Scene scene)
+        {
+            Object.DestroyImmediate(GuidRegistryUtility.FindRegistry(scene).gameObject);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
         }
 
         protected static GameObject FindRoot(Scene scene, string name)

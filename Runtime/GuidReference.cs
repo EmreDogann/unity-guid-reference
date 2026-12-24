@@ -28,6 +28,8 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>The target as the field last showed it, for display while its scene isn't loaded.</summary>
         [SerializeField]
         private string cachedName;
+#else
+        private const string cachedTarget = null;
 #endif
 
         // The text that _guid was parsed from.
@@ -93,10 +95,11 @@ namespace EmreeDev.UnityGuidReference
                 return null;
             }
 
-            // Null means nothing was found; a destroyed target only compares equal to null.
-            if (_version != GuidLookup.Version || (_cached is not null && !_cached))
+            // Null means nothing was found, but a scene that's still loading in the Editor may have it now.
+            // A destroyed target only compares equal to null.
+            if (_version != GuidLookup.Version || (_cached is null ? GuidLookup.HasNewScene() : !_cached))
             {
-                _cached = GuidLookup.Resolve(_guid, TargetType);
+                _cached = GuidLookup.Resolve(_guid, TargetType, cachedTarget: cachedTarget);
                 _version = GuidLookup.Version;
             }
 

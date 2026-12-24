@@ -49,6 +49,14 @@ namespace EmreeDev.UnityGuidReference.Tests
                 : new GUID[0];
         }
 
+        /// <summary>The GUIDs that references give to objects in <paramref name="scene" />.</summary>
+        private static GUID[] FindTargets(Scene scene)
+        {
+            GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
+            return GuidReferenceIndex.Current.Files.Values.SelectMany(file => file.References)
+                .Where(target => target.Scene == sceneGuid).Select(target => target.Guid).Distinct().ToArray();
+        }
+
         private static void AssertEqualsAFullBuild(string message = null)
         {
             AssertSame(GuidReferenceIndex.Build(), GuidReferenceIndex.Current, message);
@@ -84,9 +92,8 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             CollectionAssert.AreEquivalent(guids, FindReferences(owner.path));
             CollectionAssert.AreEquivalent(guids, GuidReferenceIndex.Current.Files[_targets.path].Registered);
-            CollectionAssert.AreEquivalent(guids,
-                GuidReferenceIndex.Current.GetTargets(AssetDatabase.GUIDFromAssetPath(_targets.path)).Select(target => target.Guid));
-            CollectionAssert.IsEmpty(GuidReferenceIndex.Current.GetTargets(AssetDatabase.GUIDFromAssetPath(owner.path)));
+            CollectionAssert.AreEquivalent(guids, FindTargets(_targets));
+            CollectionAssert.IsEmpty(FindTargets(owner));
             AssertEqualsAFullBuild();
         }
 
@@ -209,13 +216,13 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void Import_WithoutAnIndex_DoesntBuildIt_AndDropsAnUnusableCache()
         {
             const string cache = "Library/GuidReferenceIndex.bin";
-            FieldInfo current = typeof(GuidReferenceIndex).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic);
-            current.SetValue(null, null);
-            File.WriteAllText(cache, "Another version's cache");
-
             var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
             AssetDatabase.CreateAsset(asset, $"{TempFolder}/A.asset");
             GUID guid = AssignNewTarget(asset, "reference");
+
+            FieldInfo current = typeof(GuidReferenceIndex).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic);
+            current.SetValue(null, null);
+            File.WriteAllText(cache, "Another version's cache");
             AssetDatabase.SaveAssets();
             Assert.IsNull(current.GetValue(null));
             Assert.IsFalse(File.Exists(cache));
@@ -225,19 +232,18 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void GetTargets_FollowsAChange()
+        public void Targets_FollowAChange()
         {
             var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
             AssetDatabase.CreateAsset(asset, $"{TempFolder}/A.asset");
-            GUID scene = AssetDatabase.GUIDFromAssetPath(_targets.path);
-            CollectionAssert.IsEmpty(GuidReferenceIndex.Current.GetTargets(scene));
+            CollectionAssert.IsEmpty(FindTargets(_targets));
 
             GUID guid = AssignNewTarget(asset, "reference");
             AssetDatabase.SaveAssets();
-            CollectionAssert.AreEqual(new[] { guid }, GuidReferenceIndex.Current.GetTargets(scene).Select(target => target.Guid));
+            CollectionAssert.AreEqual(new[] { guid }, FindTargets(_targets));
 
             AssetDatabase.DeleteAsset($"{TempFolder}/A.asset");
-            CollectionAssert.IsEmpty(GuidReferenceIndex.Current.GetTargets(scene));
+            CollectionAssert.IsEmpty(FindTargets(_targets));
         }
 
         [Test]

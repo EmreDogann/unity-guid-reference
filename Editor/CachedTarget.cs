@@ -26,7 +26,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>The fileID of the only script in a .cs file.</summary>
         private const long ScriptFileId = 11500000;
 
-        private static readonly Dictionary<Type, string> TypeIds = new Dictionary<Type, string>();
+        private static readonly Dictionary<Type, (string Id, Hash128 Hash)> TypeIds = new Dictionary<Type, (string, Hash128)>();
 
         internal readonly GUID Guid;
 
@@ -68,17 +68,29 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>The asset GUID of the object's script, or the name of a built-in type.</summary>
         internal static string GetTypeId(Object target)
         {
+            return GetTypeIdAndHash(target).Id;
+        }
+
+        /// <summary>Whether the object has the type the reference stores. Another component can take over a fileID.</summary>
+        internal bool HasTypeOf(Object obj)
+        {
+            return Type == GetTypeIdAndHash(obj).Hash;
+        }
+
+        private static (string Id, Hash128 Hash) GetTypeIdAndHash(Object target)
+        {
             Type type = target.GetType();
-            if (!TypeIds.TryGetValue(type, out string id))
+            if (!TypeIds.TryGetValue(type, out (string, Hash128) known))
             {
                 MonoScript script = target is MonoBehaviour behaviour ? MonoScript.FromMonoBehaviour(behaviour) : null;
-                id = !script || !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(script, out string guid, out long fileId) ? type.FullName
+                string id = !script || !AssetDatabase.TryGetGUIDAndLocalFileIdentifier(script, out string guid, out long fileId) ? type.FullName
                     : fileId == ScriptFileId ? guid
                     : $"{guid}:{fileId}";
-                TypeIds.Add(type, id);
+                known = (id, Hash128.Compute(id));
+                TypeIds.Add(type, known);
             }
 
-            return id;
+            return known;
         }
 
         internal static bool TryParse(string line, out CachedTarget target)

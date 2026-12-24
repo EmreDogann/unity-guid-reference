@@ -394,6 +394,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         private static void CleanUp()
         {
+            ReferencedObjects.Forget();
             if (SessionState.GetInt(Key + "options", -1) is var options and >= 0)
             {
                 EditorSettings.enterPlayModeOptions = (EnterPlayModeOptions)options;

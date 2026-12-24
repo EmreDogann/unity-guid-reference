@@ -27,7 +27,11 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         static GuidRegistryUtility()
         {
-            Undo.undoRedoEvent += (in UndoRedoInfo _) => Reconcile();
+            Undo.undoRedoEvent += (in UndoRedoInfo _) =>
+            {
+                Reconcile();
+                ReferencedObjects.Refresh();
+            };
 
             // Clear any playmode state before going back into edit mode.
             EditorApplication.playModeStateChanged += state =>
@@ -139,6 +143,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             bool moved = false;
             bool destroyed = false;
+            bool updated = false;
             for (int i = 0; i < stream.length; i++)
             {
                 switch (stream.GetEventType(i))
@@ -147,11 +152,18 @@ namespace EmreeDev.UnityGuidReference.Editor
                         stream.GetChangeGameObjectParentEvent(i, out ChangeGameObjectParentEventArgs args);
                         moved |= args.previousScene != args.newScene;
                         break;
-                    // A delete, Remove Component, or a prefab revert that removes added objects.
                     case ObjectChangeKind.DestroyGameObjectHierarchy:
+                        destroyed = true;
+                        break;
+                    // Adding or removing a component, or a prefab revert that removes added objects.
                     case ObjectChangeKind.ChangeGameObjectStructure:
                     case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                         destroyed = true;
+                        updated = true;
+                        break;
+                    // Can bring back a child that was removed.
+                    case ObjectChangeKind.UpdatePrefabInstances:
+                        updated = true;
                         break;
                 }
             }
@@ -164,6 +176,11 @@ namespace EmreeDev.UnityGuidReference.Editor
             if (destroyed)
             {
                 GuidDeleteWarning.Warn(Reconcile());
+            }
+
+            if (destroyed || updated)
+            {
+                ReferencedObjects.Refresh(searchAgain: updated);
             }
         }
 

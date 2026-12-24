@@ -113,6 +113,15 @@ namespace EmreeDev.UnityGuidReference.Editor
             // An object that already has a GUID needs nothing else, also in an untitled scene or while playing.
             if (TryGetMainGuid(target, out guid))
             {
+                // Builds only know the registries, so they need a GUID that only references know too.
+                if (CanCreateGuid(target, out _))
+                {
+                    using (new UndoGroup("Create GUID"))
+                    {
+                        GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(go.scene), guid, target);
+                    }
+                }
+
                 return true;
             }
 

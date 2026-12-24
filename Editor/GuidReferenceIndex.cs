@@ -18,7 +18,6 @@ namespace EmreeDev.UnityGuidReference.Editor
     {
         private const string CachePath = "Library/GuidReferenceIndex.bin";
 
-        // More don't read faster.
         private const int MaxThreads = 8;
 
         /// <summary>The files that can hold a reference.</summary>
@@ -57,12 +56,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             var index = new GuidReferenceIndex();
             index.Update(AssetDatabase.GetAllAssetPaths().Where(IsIndexed), Array.Empty<string>());
             return index;
-        }
-
-        /// <summary>The referenced objects in a scene, by its asset GUID.</summary>
-        internal CachedTarget[] GetTargets(GUID scene)
-        {
-            return _files.Values.SelectMany(file => file.References).Where(target => target.Scene == scene).Distinct().ToArray();
         }
 
         /// <summary>Forgets the removed files, then reads the changed ones.</summary>
@@ -214,6 +207,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 else if (_current.Update(changed, removed))
                 {
                     _current.Save(CachePath);
+                    ReferencedObjects.OnReferencesChanged();
                 }
             }
         }

@@ -24,6 +24,11 @@ namespace EmreeDev.UnityGuidReference.Editor
             return guid != null && GUID.TryParse(guid.stringValue, out GUID parsed) ? parsed : default;
         }
 
+        internal static string GetCachedTarget(SerializedProperty property)
+        {
+            return property.FindPropertyRelative(GuidReferenceBase.CachedTargetField)?.stringValue;
+        }
+
         internal static string GetCachedName(SerializedProperty property)
         {
             return property.FindPropertyRelative(GuidReferenceBase.CachedNameField)?.stringValue;
@@ -32,7 +37,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>The path of the target's scene, or null if that's unknown or gone.</summary>
         internal static string GetCachedScenePath(SerializedProperty property)
         {
-            CachedTarget.TryParse(property.FindPropertyRelative(GuidReferenceBase.CachedTargetField)?.stringValue, out CachedTarget target);
+            CachedTarget.TryParse(GetCachedTarget(property), out CachedTarget target);
             string path = AssetDatabase.GUIDToAssetPath(target.Scene);
             return AssetDatabase.AssetPathExists(path) ? path : null;
         }

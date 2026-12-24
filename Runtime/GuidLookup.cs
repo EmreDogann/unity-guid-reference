@@ -23,6 +23,23 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>The indexes in the order they resolve: the runtime index, then each registry's.</summary>
         private static readonly List<GuidIndex> Indexes = new List<GuidIndex> { RuntimeIndex };
 
+#if UNITY_EDITOR
+        /// <summary>
+        ///     The live object for a GUID that no index resolves, or null. The text is the reference's stored target, or
+        ///     null.
+        /// </summary>
+        internal static Func<GUID, string, Object> EditorResolve;
+
+        /// <summary>Adds the GUIDs that references give a GUID target.</summary>
+        internal static Action<Object, List<GUID>> EditorGetGuids;
+
+        /// <summary>Whether a scene has objects that <see cref="EditorResolve" /> hasn't seen yet.</summary>
+        internal static Func<bool> EditorHasNewScene;
+#endif
+
+        // Reused by GetReferencedGuids.
+        private static readonly List<GUID> ReferencedGuids = new List<GUID>();
+
         /// <summary>The callbacks waiting for a GUID to stop resolving to its target. Each fires once.</summary>
         private static readonly Dictionary<GUID, UnregisterWatcher> UnregisteredCallbacks = new Dictionary<GUID, UnregisterWatcher>();
 
@@ -229,7 +246,7 @@ namespace EmreeDev.UnityGuidReference
         /// <returns>False if <paramref name="guid" /> already resolves to a different live object.</returns>
         internal static bool TryRegister(GUID guid, Object target)
         {
-            if (TryResolve(guid, out Object existing) && existing)
+            if (TryFind(guid, out Object existing) && existing)
             {
                 return existing == target;
             }
@@ -249,7 +266,7 @@ namespace EmreeDev.UnityGuidReference
             do
             {
                 guid = GUID.Generate();
-            } while (guid == default || TryResolve(guid, out _));
+            } while (guid == default || TryFind(guid, out _));
 
             return guid;
         }
@@ -273,14 +290,15 @@ namespace EmreeDev.UnityGuidReference
         ///     The object for a GUID if it is a <paramref name="type" />, otherwise null. If there is one,
         ///     <paramref name="onUnregistered" /> is called once the GUID stops resolving to it.
         /// </summary>
-        internal static Object Resolve(GUID guid, Type type, Action onUnregistered = null)
+        /// <param name="cachedTarget">The target that a reference stores, which helps the Editor find it.</param>
+        internal static Object Resolve(GUID guid, Type type, Action onUnregistered = null, string cachedTarget = null)
         {
             if (type == null)
             {
                 throw new ArgumentNullException(nameof(type));
             }
 
-            if (!TryResolve(guid, out Object target))
+            if (!TryResolve(guid, out Object target, cachedTarget))
             {
                 return null;
             }
@@ -297,7 +315,31 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>
         ///     Finds the first object listed for a GUID, or else a destroyed one.
         /// </summary>
-        internal static bool TryResolve(GUID guid, out Object target)
+        internal static bool TryResolve(GUID guid, out Object target, string cachedTarget = null)
+        {
+            bool found = TryFind(guid, out target);
+#if UNITY_EDITOR
+            if (!target && EditorResolve?.Invoke(guid, cachedTarget) is { } referenced)
+            {
+                target = referenced;
+                return true;
+            }
+#endif
+            return found;
+        }
+
+        /// <summary>Whether an unresolved reference is worth another try, because the Editor has a new scene.</summary>
+        internal static bool HasNewScene()
+        {
+#if UNITY_EDITOR
+            return EditorHasNewScene != null && EditorHasNewScene();
+#else
+            return false;
+#endif
+        }
+
+        /// <summary>Like <see cref="TryResolve" />, without the targets that only references know in the Editor.</summary>
+        internal static bool TryFind(GUID guid, out Object target)
         {
             bool found = false;
             target = null;
@@ -331,7 +373,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         internal static bool ResolvesTo(GUID guid, Object target)
         {
-            return TryResolve(guid, out Object resolved) && resolved == target;
+            return TryFind(guid, out Object resolved) && resolved == target;
         }
 
         /// <summary>
@@ -362,15 +404,28 @@ namespace EmreeDev.UnityGuidReference
                 }
             }
 
-            return found;
+            return found == null && GetReferencedGuids(target) is { Count: > 0 } referenced ? new List<GUID>(referenced) : found;
         }
 
         /// <summary>
-        ///     Whether any GUID resolves to <paramref name="obj" />.
+        ///     The GUIDs that only references give <paramref name="target" />, in a list that the next call reuses. Always
+        ///     empty in a player.
+        /// </summary>
+        private static List<GUID> GetReferencedGuids(Object target)
+        {
+            ReferencedGuids.Clear();
+#if UNITY_EDITOR
+            EditorGetGuids?.Invoke(target, ReferencedGuids);
+#endif
+            return ReferencedGuids;
+        }
+
+        /// <summary>
+        ///     Whether any index has a GUID that resolves to <paramref name="obj" />.
         /// </summary>
         internal static bool HasGuid(Object obj)
         {
-            return TryGetMainGuid(obj, out _);
+            return TryFindMainGuid(obj, out _);
         }
 
         /// <summary>
@@ -378,6 +433,19 @@ namespace EmreeDev.UnityGuidReference
         ///     compared as hex text.
         /// </summary>
         internal static bool TryGetMainGuid(Object obj, out GUID main)
+        {
+            if (!TryFindMainGuid(obj, out main) && SceneObjects.GetGuidTarget(obj, out Object target, out _))
+            {
+                foreach (GUID guid in GetReferencedGuids(target))
+                {
+                    KeepLowest(ref main, guid);
+                }
+            }
+
+            return main != default;
+        }
+
+        private static bool TryFindMainGuid(Object obj, out GUID main)
         {
             main = default;
             if (!SceneObjects.GetGuidTarget(obj, out Object target, out _))
@@ -387,7 +455,6 @@ namespace EmreeDev.UnityGuidReference
 
             // Without allocating, since code may ask for many objects at once.
             EntityId id = target.GetEntityId();
-            bool found = false;
             foreach (GuidIndex index in Indexes)
             {
                 if (index.GetGuids(id) is not { } listed)
@@ -397,16 +464,23 @@ namespace EmreeDev.UnityGuidReference
 
                 foreach (GUID guid in listed)
                 {
-                    // Compared as text only when the object has several GUIDs, which is rare.
-                    if (ResolvesTo(guid, target) && (!found || string.CompareOrdinal(guid.ToString(), main.ToString()) < 0))
+                    if (ResolvesTo(guid, target))
                     {
-                        main = guid;
-                        found = true;
+                        KeepLowest(ref main, guid);
                     }
                 }
             }
 
-            return found;
+            return main != default;
+        }
+
+        private static void KeepLowest(ref GUID lowest, GUID guid)
+        {
+            // Compared as text only when the object has several GUIDs, which is rare.
+            if (lowest == default || string.CompareOrdinal(guid.ToString(), lowest.ToString()) < 0)
+            {
+                lowest = guid;
+            }
         }
 
         /// <summary>
@@ -458,7 +532,8 @@ namespace EmreeDev.UnityGuidReference
             }
         }
 
-        private static void RaiseChanged()
+        /// <summary>Makes every reference look again.</summary>
+        internal static void RaiseChanged()
         {
             Version++;
             Changed?.Invoke();
@@ -467,7 +542,7 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>
         ///     Triggers the callbacks of every watched GUID that no longer resolves to its object.
         /// </summary>
-        private static void NotifyChanged()
+        internal static void NotifyChanged()
         {
             RaiseChanged();
             if (UnregisteredCallbacks.Count == 0)
@@ -484,11 +559,11 @@ namespace EmreeDev.UnityGuidReference
 
         private static void Notify(GUID guid)
         {
-            // Checked here, since an earlier callback can change the lookup.
+            // Checked here, since an earlier callback can change the lookup. In the Editor, resolving can notify too.
             if (UnregisteredCallbacks.TryGetValue(guid, out UnregisterWatcher watcher) &&
-                !(TryResolve(guid, out Object resolved) && ReferenceEquals(resolved, watcher.Target)))
+                !(TryResolve(guid, out Object resolved) && ReferenceEquals(resolved, watcher.Target)) &&
+                UnregisteredCallbacks.Remove(guid))
             {
-                UnregisteredCallbacks.Remove(guid);
                 Invoke(watcher.Callbacks);
             }
         }
