@@ -133,24 +133,30 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Whether both indexes hold the same GUIDs for the same C# objects.
+        ///     Whether <see cref="Build" /> would give the same GUIDs for the same C# objects. The entries are sorted.
         /// </summary>
-        internal bool Matches(GuidIndex other)
+        internal bool Matches(List<GuidRegistry.Entry> entries)
         {
-            if (targets.Count != other.targets.Count)
+            int live = 0;
+            GUID last = default;
+            foreach (GuidRegistry.Entry entry in entries)
             {
-                return false;
-            }
+                // Only the first live target of a repeated GUID counts.
+                if (!entry.target || !GUID.TryParse(entry.guid, out GUID guid) || guid == last)
+                {
+                    continue;
+                }
 
-            foreach (KeyValuePair<GUID, Object> pair in targets)
-            {
-                if (!other.targets.TryGetValue(pair.Key, out Object target) || !ReferenceEquals(target, pair.Value))
+                if (!targets.TryGetValue(guid, out Object target) || !ReferenceEquals(target, entry.target))
                 {
                     return false;
                 }
+
+                last = guid;
+                live++;
             }
 
-            return true;
+            return live == targets.Count;
         }
 
         internal void Clear()

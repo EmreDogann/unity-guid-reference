@@ -76,12 +76,12 @@ namespace EmreeDev.UnityGuidReference.Editor
             foreach (GuidRegistry registry in GuidLookup.Registries)
             {
                 RebindRestoredTargets(registry);
-                Expected.Build(registry.entries);
-                if (registry.Index.Matches(Expected))
+                if (registry.Index.Matches(registry.entries))
                 {
                     continue;
                 }
 
+                Expected.Build(registry.entries);
                 (changed ??= new List<GuidRegistry>()).Add(registry);
                 foreach (KeyValuePair<GUID, Object> pair in registry.Index)
                 {

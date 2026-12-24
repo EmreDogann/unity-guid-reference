@@ -53,6 +53,28 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
+        public void Index_MatchesOnlyEntriesThatWouldBuildIt()
+        {
+            Scene scene = CreateScene();
+            GameObject a = CreateGameObject(scene, "A");
+            GameObject b = CreateGameObject(scene, "B");
+            var entries = new[] { (GuidA, a), (GuidA, b), (GuidB, null), (GuidC, b) }
+                .Select(pair => new GuidRegistry.Entry { guid = pair.Item1.ToString(), target = pair.Item2 }).ToList();
+            var index = new GuidIndex();
+            index.Build(entries);
+            Assert.IsTrue(index.Matches(entries), "The second target of a GUID and an orphan aren't in the index.");
+
+            Assert.IsFalse(index.Matches(entries.Take(3).ToList()), "An entry was removed.");
+            Assert.IsFalse(index.Matches(entries.Skip(1).ToList()), "A GUID has another target.");
+            entries[2] = new GuidRegistry.Entry { guid = GuidB.ToString(), target = a };
+            Assert.IsFalse(index.Matches(entries), "An entry was added.");
+
+            index.Build(entries);
+            Object.DestroyImmediate(b);
+            Assert.IsFalse(index.Matches(entries), "A target was destroyed.");
+        }
+
+        [Test]
         public void Registry_Lookup_KeepsScenesApart()
         {
             Scene withRegistry = CreateScene("WithRegistry");
