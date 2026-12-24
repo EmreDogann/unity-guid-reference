@@ -45,7 +45,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Assert.AreNotEqual(default(GUID), guid);
                 Assert.AreSame(spawned, GuidManager.ResolveGuid(guid));
                 Assert.AreEqual(guid, GuidManager.Register(spawned), "A target with a GUID keeps it.");
-                CollectionAssert.AreEqual(new[] { guid }, GuidManager.GetGuids(spawned));
+                CollectionAssert.AreEqual(new[] { guid }, GuidLookup.GetGuids(spawned));
                 Assert.IsTrue(GuidManager.TryGetGuid(spawned.transform, out GUID found));
                 Assert.AreEqual(guid, found, "TryGetGuid doesn't give the registered GUID.");
                 Assert.AreEqual(PlainGuid, GuidManager.Register(plain), "A target with a registry GUID gets it back.");
@@ -74,7 +74,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(GuidManager.Register(KnownGuid, other));
             Assert.IsFalse(GuidManager.Register(PlainGuid, other), "A registry's GUID can't be taken.");
             Assert.AreSame(plain, GuidManager.ResolveGuid(KnownGuid));
-            CollectionAssert.AreEquivalent(new[] { PlainGuid, KnownGuid }, GuidManager.GetGuids(plain));
+            CollectionAssert.AreEquivalent(new[] { PlainGuid, KnownGuid }, GuidLookup.GetGuids(plain));
 
             Assert.IsFalse(GuidManager.Unregister(PlainGuid), "A registry's GUID can't be unregistered.");
             Assert.IsTrue(GuidManager.IsRegistered(PlainGuid));
@@ -94,9 +94,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Track(plainCopy);
             Track(spawnedCopy);
 
-            CollectionAssert.IsEmpty(GuidManager.GetGuids(plainCopy));
-            CollectionAssert.IsEmpty(GuidManager.GetGuids(plainCopy.GetComponent<BoxCollider>()));
-            CollectionAssert.IsEmpty(GuidManager.GetGuids(spawnedCopy));
+            Assert.IsNull(GuidLookup.GetGuids(plainCopy));
+            Assert.IsNull(GuidLookup.GetGuids(plainCopy.GetComponent<BoxCollider>()));
+            Assert.IsNull(GuidLookup.GetGuids(spawnedCopy));
             Assert.AreSame(plain, GuidManager.ResolveGuid(PlainGuid));
             Assert.AreSame(spawned, GuidManager.ResolveGuid(KnownGuid));
 
@@ -241,7 +241,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield return LoadTestScene();
 
             Assert.AreSame(plain, GuidManager.ResolveGuid(PlainGuid));
-            CollectionAssert.IsEmpty(GuidManager.GetGuids(FindRoot(TestScene, PlainName)));
+            Assert.IsNull(GuidLookup.GetGuids(FindRoot(TestScene, PlainName)));
             LogAssert.NoUnexpectedReceived();
         }
 

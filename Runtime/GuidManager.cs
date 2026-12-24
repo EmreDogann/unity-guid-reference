@@ -1,5 +1,4 @@
 using System;
-using System.Collections.Generic;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -15,7 +14,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static Object ResolveGuid(GUID guid)
         {
-            return Resolve(guid, typeof(Object), null);
+            return GuidLookup.Resolve(guid, typeof(Object));
         }
 
         /// <summary>
@@ -28,7 +27,7 @@ namespace EmreeDev.UnityGuidReference
         /// </remarks>
         public static Object ResolveGuid(GUID guid, Action onUnregistered)
         {
-            return Resolve(guid, typeof(Object), onUnregistered);
+            return GuidLookup.Resolve(guid, typeof(Object), onUnregistered);
         }
 
         /// <summary>
@@ -37,7 +36,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static T ResolveGuid<T>(GUID guid) where T : Object
         {
-            return (T)Resolve(guid, typeof(T), null);
+            return (T)GuidLookup.Resolve(guid, typeof(T));
         }
 
         /// <summary>
@@ -51,7 +50,7 @@ namespace EmreeDev.UnityGuidReference
         /// </remarks>
         public static T ResolveGuid<T>(GUID guid, Action onUnregistered) where T : Object
         {
-            return (T)Resolve(guid, typeof(T), onUnregistered);
+            return (T)GuidLookup.Resolve(guid, typeof(T), onUnregistered);
         }
 
         /// <summary>
@@ -59,7 +58,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static Object ResolveGuid(GUID guid, Type type)
         {
-            return Resolve(guid, type, null);
+            return GuidLookup.Resolve(guid, type);
         }
 
         /// <summary>
@@ -68,7 +67,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static Object ResolveGuid(GUID guid, Type type, Action onUnregistered)
         {
-            return Resolve(guid, type, onUnregistered);
+            return GuidLookup.Resolve(guid, type, onUnregistered);
         }
 
         /// <summary>
@@ -94,14 +93,6 @@ namespace EmreeDev.UnityGuidReference
         public static bool TryGetGuid(Object target, out GUID guid)
         {
             return GuidLookup.TryGetMainGuid(target, out guid);
-        }
-
-        /// <summary>
-        ///     The GUIDs registered for a GameObject or component, in registration order.
-        /// </summary>
-        internal static IReadOnlyList<GUID> GetGuids(Object target)
-        {
-            return (IReadOnlyList<GUID>)GuidLookup.GetGuids(target) ?? Array.Empty<GUID>();
         }
 
         /// <summary>
@@ -182,27 +173,6 @@ namespace EmreeDev.UnityGuidReference
             }
 
             return guidTarget;
-        }
-
-        private static Object Resolve(GUID guid, Type type, Action onUnregistered)
-        {
-            if (type == null)
-            {
-                throw new ArgumentNullException(nameof(type));
-            }
-
-            if (!GuidLookup.TryResolve(guid, out Object target))
-            {
-                return null;
-            }
-
-            Object result = SceneObjects.As(target, type);
-            if (result is not null && onUnregistered != null)
-            {
-                GuidLookup.AddUnregisteredCallback(guid, target, onUnregistered);
-            }
-
-            return result;
         }
     }
 }

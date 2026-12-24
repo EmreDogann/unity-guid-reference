@@ -96,7 +96,7 @@ namespace EmreeDev.UnityGuidReference
             // Null means nothing was found; a destroyed target only compares equal to null.
             if (_version != GuidLookup.Version || (_cached is not null && !_cached))
             {
-                _cached = GuidManager.ResolveGuid(_guid, TargetType);
+                _cached = GuidLookup.Resolve(_guid, TargetType);
                 _version = GuidLookup.Version;
             }
 

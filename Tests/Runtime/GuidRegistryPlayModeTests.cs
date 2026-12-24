@@ -101,7 +101,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.AreEqual(RegisteredCount, GuidLookup.Count);
             Assert.AreEqual(first, ((GameObject)Resolve(PlainGuid)).scene);
-            CollectionAssert.IsEmpty(GuidManager.GetGuids(FindRoot(second, PlainName)), "The second copy's object has a GUID.");
+            Assert.IsNull(GuidLookup.GetGuids(FindRoot(second, PlainName)), "The second copy's object has a GUID.");
 
             // Once the first copy is gone, the second one's objects have the GUIDs.
             yield return SceneManager.UnloadSceneAsync(first);

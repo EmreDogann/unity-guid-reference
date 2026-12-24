@@ -53,7 +53,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.IsTrue(GuidUtility.RemoveGuid(go, guid));
             Assert.IsFalse(GuidManager.IsRegistered(guid));
-            CollectionAssert.IsEmpty(GuidManager.GetGuids(go));
+            Assert.IsNull(GuidLookup.GetGuids(go));
 
             Undo.PerformUndo();
             Assert.AreSame(go, GuidManager.ResolveGuid(guid), "Undo of the removal didn't register the GUID again.");
@@ -128,7 +128,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid, inSecond);
 
             Assert.IsFalse(GuidUtility.HasGuid(inSecond));
-            CollectionAssert.IsEmpty(GuidManager.GetGuids(inSecond));
+            Assert.IsNull(GuidLookup.GetGuids(inSecond));
             Assert.IsFalse(GuidUtility.RemoveGuid(inSecond, SharedGuid));
 
             SerializedProperty property = new SerializedObject(holder).FindProperty(nameof(GuidReferenceHolder.gameObjectRef));

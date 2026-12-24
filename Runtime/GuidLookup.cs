@@ -270,6 +270,31 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
+        ///     The object for a GUID if it is a <paramref name="type" />, otherwise null. If there is one,
+        ///     <paramref name="onUnregistered" /> is called once the GUID stops resolving to it.
+        /// </summary>
+        internal static Object Resolve(GUID guid, Type type, Action onUnregistered = null)
+        {
+            if (type == null)
+            {
+                throw new ArgumentNullException(nameof(type));
+            }
+
+            if (!TryResolve(guid, out Object target))
+            {
+                return null;
+            }
+
+            Object result = SceneObjects.As(target, type);
+            if (result is not null && onUnregistered != null)
+            {
+                AddUnregisteredCallback(guid, target, onUnregistered);
+            }
+
+            return result;
+        }
+
+        /// <summary>
         ///     Finds the first object listed for a GUID, or else a destroyed one.
         /// </summary>
         internal static bool TryResolve(GUID guid, out Object target)
@@ -341,33 +366,11 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Whether any GUID resolves to <paramref name="obj" />, without allocating.
+        ///     Whether any GUID resolves to <paramref name="obj" />.
         /// </summary>
         internal static bool HasGuid(Object obj)
         {
-            if (!SceneObjects.GetGuidTarget(obj, out Object target, out _))
-            {
-                return false;
-            }
-
-            EntityId id = target.GetEntityId();
-            foreach (GuidIndex index in Indexes)
-            {
-                if (index.GetGuids(id) is not { } listed)
-                {
-                    continue;
-                }
-
-                foreach (GUID guid in listed)
-                {
-                    if (ResolvesTo(guid, target))
-                    {
-                        return true;
-                    }
-                }
-            }
-
-            return false;
+            return TryGetMainGuid(obj, out _);
         }
 
         /// <summary>
@@ -409,7 +412,7 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>
         ///     Calls <paramref name="callback" /> once <paramref name="guid" /> stops resolving to <paramref name="target" />.
         /// </summary>
-        internal static void AddUnregisteredCallback(GUID guid, Object target, Action callback)
+        private static void AddUnregisteredCallback(GUID guid, Object target, Action callback)
         {
             // An older watcher can hold a target that was destroyed since, which sends no event.
             Notify(guid);

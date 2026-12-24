@@ -41,8 +41,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreSame(_collider, GuidManager.ResolveGuid(_colliderGuid));
             Assert.IsNull(GuidManager.ResolveGuid(UnknownGuid));
             Assert.IsFalse(GuidManager.IsRegistered(UnknownGuid));
-            CollectionAssert.AreEqual(new[] { _goGuid }, GuidManager.GetGuids(_go));
-            CollectionAssert.AreEqual(new[] { _goGuid }, GuidManager.GetGuids(_go.transform), "A Transform stands for its GameObject.");
+            CollectionAssert.AreEqual(new[] { _goGuid }, GuidLookup.GetGuids(_go));
+            CollectionAssert.AreEqual(new[] { _goGuid }, GuidLookup.GetGuids(_go.transform), "A Transform stands for its GameObject.");
         }
 
         [Test]
@@ -117,7 +117,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             GUID second = KnownGuid;
             GuidRegistryUtility.Put(GuidRegistryUtility.FindRegistry(_scene), second, _go);
-            IReadOnlyList<GUID> guids = GuidManager.GetGuids(_go);
+            List<GUID> guids = GuidLookup.GetGuids(_go);
             CollectionAssert.AreEquivalent(new[] { _goGuid, second }, guids);
 
             // Removing what the list holds, while looping over it, doesn't change it.
@@ -127,7 +127,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
 
             Assert.AreEqual(2, guids.Count);
-            Assert.AreEqual(0, GuidManager.GetGuids(_go).Count);
+            Assert.IsNull(GuidLookup.GetGuids(_go));
         }
 
         [Test]
