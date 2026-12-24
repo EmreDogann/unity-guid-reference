@@ -382,7 +382,7 @@ namespace EmreeDev.UnityGuidReference
                 return false;
             }
 
-            // Without allocating, since a save system asks for every object it saves.
+            // Without allocating, since code may ask for many objects at once.
             EntityId id = target.GetEntityId();
             bool found = false;
             foreach (GuidIndex index in Indexes)

@@ -8,13 +8,12 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
-using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
     ///     Stress tests for what the Editor runs often or on large data: undo, scene moves, assigning a reference, the
-    ///     <see cref="RequiresGuidAttribute" /> hook, the repair on scene open and the reference index.
+    ///     repair on scene open and the reference index.
     ///     Explicit, so the normal runs stay fast. The time limits are generous, to catch a path that turned much
     ///     slower; the logged [Perf] lines carry the numbers.
     /// </summary>
@@ -27,21 +26,21 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         private static readonly string Setup = $"{SceneCount} scenes x {EntriesPerScene} entries";
 
-        /// <summary>Saved scenes full of objects with GUIDs. The objects of the first scene carry a marked component.</summary>
+        /// <summary>Saved scenes full of objects with GUIDs.</summary>
         private static Scene[] CreateScenes()
         {
             var scenes = new Scene[SceneCount];
             for (int s = 0; s < SceneCount; s++)
             {
                 scenes[s] = CreateScene("Perf" + s, s > 0);
-                Fill(scenes[s], s + 1, EntriesPerScene, s == 0);
+                Fill(scenes[s], s + 1, EntriesPerScene);
             }
 
             return scenes;
         }
 
         /// <summary>Adds objects with GUIDs to <paramref name="scene" />, without Undo.</summary>
-        private static GameObject[] Fill(Scene scene, int seed, int count, bool marked = false)
+        private static GameObject[] Fill(Scene scene, int seed, int count)
         {
             var objects = new GameObject[count];
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
@@ -51,8 +50,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 {
                     var go = new GameObject("Object" + i);
                     SceneManager.MoveGameObjectToScene(go, scene);
-                    Object target = marked ? go.AddComponent<RequiresGuidComponent>() : go;
-                    GuidRegistryUtility.Put(registry, Perf.MakeGuid(seed, i), target);
+                    GuidRegistryUtility.Put(registry, Perf.MakeGuid(seed, i), go);
                     objects[i] = go;
                 }
             }
@@ -100,55 +98,6 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.IsTrue(GuidUtility.HasGuid(target));
             Assert.Less(time, 100000, "Assigning a reference takes over 100 ms.");
-        }
-
-        /// <summary>Runs on every component added and object created, for the objects the change names.</summary>
-        [Test]
-        public void RequiresGuid_CheckAfterAChange_DoesntGrowWithTheScenes()
-        {
-            Scene[] scenes = CreateScenes();
-            GameObject changed = FindRoot(scenes[0], "Object0");
-
-            double time = Perf.Measure($"Looking for missing [RequiresGuid] GUIDs after a change to one object, {Setup}", 1000, () =>
-            {
-                for (int i = 0; i < 1000; i++)
-                {
-                    GuidRequirements.FindMissing(changed, true);
-                }
-            });
-
-            Assert.IsEmpty(GuidRequirements.FindMissing(changed, true));
-            Assert.Less(time, 100, "The check after a change takes over 100 \u00b5s.");
-        }
-
-        /// <summary>Runs as each scene is saved.</summary>
-        [Test]
-        public void RequiresGuid_CheckOnSave_StaysFast()
-        {
-            Scene[] scenes = CreateScenes();
-
-            double time = Perf.Measure($"Looking for missing [RequiresGuid] GUIDs in a scene being saved, {Setup}, {EntriesPerScene} marked", 1,
-                () => Assert.IsEmpty(GuidRequirements.FindMissing(scenes[0])));
-
-            Assert.Less(time, 50000, "The check on save takes over 50 ms.");
-        }
-
-        /// <summary>As when a scene full of saveable objects is saved, or a prefab with many of them is placed.</summary>
-        [Test]
-        public void RequiresGuid_CreatingManyGuids_StaysFast()
-        {
-            Scene scene = CreateScene();
-            for (int i = 0; i < 2000; i++)
-            {
-                var go = new GameObject("Saveable" + i);
-                SceneManager.MoveGameObjectToScene(go, scene);
-                go.AddComponent<RequiresGuidComponent>();
-            }
-
-            double time = Perf.Once("Creating 2000 [RequiresGuid] GUIDs in one scene", () => GuidRequirements.CreateMissing(scene, false));
-
-            Assert.AreEqual(2000, GuidRegistryUtility.FindRegistry(scene).entries.Count);
-            Assert.Less(time, 5000000, "Creating 2000 GUIDs takes over 5 s.");
         }
 
         /// <summary>Runs for every registry as its scene opens.</summary>

@@ -16,12 +16,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             _action = action;
         }
 
-        /// <summary>Runs <paramref name="action" /> once on the next Editor update.</summary>
-        internal static void Run(Action action)
-        {
-            new EditorDeferred(action).Request();
-        }
-
         internal void Request()
         {
             if (_requested)

@@ -154,7 +154,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield break;
         }
 
-        /// <summary>What a save system does for every saveable object.</summary>
+        /// <summary>Code may ask for many objects at once.</summary>
         [UnityTest]
         public IEnumerator TryGetGuid_AllocatesNothing_AndIsFast()
         {

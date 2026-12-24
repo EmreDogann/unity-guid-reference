@@ -104,12 +104,6 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static bool TryCreateGuid(Object obj, out GUID guid, out string reason)
         {
-            return TryCreateGuid(obj, out guid, out reason, true);
-        }
-
-        /// <param name="ownUndoStep">False to record into the current Undo group, or into none in an edit scope without Undo.</param>
-        internal static bool TryCreateGuid(Object obj, out GUID guid, out string reason, bool ownUndoStep)
-        {
             guid = default;
             if (!IsEligible(obj, out Object target, out GameObject go, out reason))
             {
@@ -127,8 +121,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
-            UndoGroup? group = ownUndoStep ? new UndoGroup("Create GUID") : null;
-            try
+            using (new UndoGroup("Create GUID"))
             {
                 // The first hash that isn't all zero and that no live object or orphan of another type holds.
                 GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(go.scene);
@@ -139,10 +132,6 @@ namespace EmreeDev.UnityGuidReference.Editor
                 } while (guid == default || GuidRegistryUtility.IsLostByAnotherType(registry, guid, target) ||
                          GuidRegistryUtility.Put(registry, guid, target) is not
                              (GuidRegistryUtility.PutResult.Added or GuidRegistryUtility.PutResult.TookOrphan));
-            }
-            finally
-            {
-                group?.Dispose();
             }
 
             return true;

@@ -88,9 +88,9 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     The main GUID of a GameObject or component, the one to save it by. A Transform stands for its GameObject.
+        ///     The main GUID of a GameObject or component. A Transform stands for its GameObject.
         /// </summary>
-        /// <returns>False if no GUID resolves to <paramref name="target" />.</returns>
+        /// <returns>False if no GUID resolves to <paramref name="target" />, as when nothing references it.</returns>
         public static bool TryGetGuid(Object target, out GUID guid)
         {
             return GuidLookup.TryGetMainGuid(target, out guid);
