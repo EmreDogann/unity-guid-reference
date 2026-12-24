@@ -114,6 +114,89 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.Less(time, 10000, "The merge repair takes over 10 ms.");
         }
 
+        /// <summary>The first missed lookup walks the scene. After that, each structure change only checks whether the found objects still exist.</summary>
+        [Test]
+        public void ReferencedObjects_InALargeScene_StayFast()
+        {
+            const int objectCount = 50000;
+            const int targetCount = 5000;
+            const string file = "Temp/ReferencedObjectsPerformance.prefab";
+            Scene scene = CreateScene();
+            var objects = new GameObject[objectCount];
+            for (int i = 0; i < objectCount; i++)
+            {
+                objects[i] = new GameObject("Object" + i, typeof(BoxCollider));
+            }
+
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+
+            // Spread out, because the search stops at the last one.
+            File.WriteAllLines(file, Enumerable.Range(1, targetCount)
+                .Select(i => CachedTarget.Describe(Perf.MakeGuid(1, i), objects[i * objectCount / targetCount - 1])));
+            GuidReferenceIndex index = GuidReferenceIndex.Current;
+            string setup = $"{targetCount} referenced objects of {objectCount}";
+            try
+            {
+                double search = Perf.Measure($"Searching {setup}", 1, () =>
+                {
+                    index.Update(new[] { file }, Array.Empty<string>());
+                    ReferencedObjects.Forget();
+                }, () => Assert.AreSame(objects[^1], GuidManager.ResolveGuid(Perf.MakeGuid(1, targetCount))));
+                double refresh = Perf.Measure($"Checking {setup}", 1, () => ReferencedObjects.Refresh());
+                GuidReference unsaved = null;
+                double unsavedRead = Perf.Measure($"Reading a reference that isn't saved, {setup}", 1, () =>
+                {
+                    ReferencedObjects.Forget();
+                    unsaved = CreateReference(Perf.MakeGuid(4, 1), CachedTarget.Describe(Perf.MakeGuid(4, 1), objects[^2]));
+                }, () => Assert.AreSame(objects[^2], unsaved.GameObject));
+                double tables = Perf.Measure($"Grouping the targets, {setup}", 1, ReferencedObjects.OnReferencesChanged,
+                    () => GuidManager.ResolveGuid(Perf.MakeGuid(2, 7)));
+
+                // Every tenth object is a target, but not the first of each ten.
+                double byObject = Perf.Measure($"GUIDs of objects without one, {setup}", 1000, () =>
+                {
+                    for (int i = 0; i < 1000; i++)
+                    {
+                        Assert.IsFalse(GuidManager.TryGetGuid(objects[i * objectCount / targetCount], out _));
+                    }
+                });
+                double miss = Perf.Measure($"Missed lookups, {setup}", 1000, () =>
+                {
+                    for (int i = 0; i < 1000; i++)
+                    {
+                        GuidManager.ResolveGuid(Perf.MakeGuid(2, 7));
+                    }
+                });
+                GuidReference broken = CreateReference(Perf.MakeGuid(2, 7),
+                    $"guidref/{Perf.MakeGuid(2, 7)}/{Perf.MakeGuid(3, 1)}/7/UnityEngine.GameObject/");
+                double read = Perf.Measure("Reading a broken reference", 1000, () =>
+                {
+                    for (int i = 0; i < 1000; i++)
+                    {
+                        Assert.IsTrue(broken.HasGuid && !broken.GameObject);
+                    }
+                });
+
+                Assert.Less(search, 500000, "Searching takes over 500 ms.");
+                Assert.Less(unsavedRead, 500000, "Reading a reference that isn't saved takes over 500 ms.");
+                Assert.Less(tables, 100000, "Grouping the targets takes over 100 ms.");
+                Assert.Less(byObject, 20, "Asking for an object's GUID takes over 20 \u00b5s.");
+                Assert.Less(read, 20, "Reading a broken reference takes over 20 \u00b5s.");
+                Assert.Less(refresh, 30000, "Checking takes over 30 ms.");
+                Assert.Less(miss, 20, "A missed lookup takes over 20 \u00b5s.");
+            }
+            finally
+            {
+                index.Update(Array.Empty<string>(), new[] { file });
+                File.Delete(file);
+            }
+        }
+
+        private static GuidReference CreateReference(GUID guid, string cachedTarget)
+        {
+            return JsonUtility.FromJson<GuidReference>($"{{\"guid\":\"{guid}\",\"cachedTarget\":\"{cachedTarget}\"}}");
+        }
+
         /// <summary>The full build, an update after a save, and the cache.</summary>
         [Test]
         public void ReferenceIndex_StaysFast()
