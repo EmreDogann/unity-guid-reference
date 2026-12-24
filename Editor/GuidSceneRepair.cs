@@ -333,6 +333,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 // Not told by the report, which is null in Addressables builds too.
                 if (Application.isPlaying)
                 {
+                    ReferencedObjects.OnSceneLoaded(scene);
                     return;
                 }
 

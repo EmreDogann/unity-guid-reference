@@ -45,7 +45,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>The project's index, or null if nothing has used it yet.</summary>
-        private static GuidReferenceIndex Existing => _current ??= Load(CachePath);
+        internal static GuidReferenceIndex Existing => _current ??= Load(CachePath);
 
         /// <summary>The files with a reference or a registry entry, by asset path.</summary>
         internal IReadOnlyDictionary<string, FileGuids> Files => _files;

@@ -345,6 +345,197 @@ namespace EmreeDev.UnityGuidReference.Tests
             StringAssert.Contains(original, file, "Play Mode must not change the file.");
         }
 
+        /// <summary>The scene has no registry, so only its references know the GUIDs.</summary>
+        [UnityTest]
+        public IEnumerator PlayMode_ResolvesReferencedObjects([Values(EnterPlayModeOptions.None, EnterPlayModeOptions.DisableDomainReload,
+            EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload)] EnterPlayModeOptions options)
+        {
+            // Left over from a run that failed in Play Mode.
+            if (!EditorApplication.isPlayingOrWillChangePlaymode && Get("stage") == "referenced")
+            {
+                CleanUp();
+            }
+
+            if (Get("stage") == "")
+            {
+                SetUpReferencedScene();
+                SetPlayModeOptions(options);
+                SessionState.SetString(Key + "stage", "referenced");
+                yield return new EnterPlayMode();
+            }
+
+            if (EditorApplication.isPlaying)
+            {
+                yield return null;
+                GameObject singleton = null;
+                Scene scene = SceneManager.GetSceneByPath(ScenePath);
+                Check(() =>
+                {
+                    GameObject cube = Find(scene, "Cube");
+                    var asker = Find(scene, "Asker").GetComponent<AwakeReference>();
+                    Assert.AreSame(cube, asker.Resolved, "The target's own scene can't resolve it in Awake.");
+                    Assert.AreSame(cube, GuidManager.ResolveGuid(asker.reference.Guid));
+                    Assert.IsTrue(GuidManager.TryGetGuid(cube, out GUID guid));
+                    Assert.AreEqual(asker.reference.Guid, guid);
+
+                    var kept = Object.FindAnyObjectByType<BoxCollider>().GetComponent<AwakeReference>();
+                    singleton = kept.gameObject;
+                    Assert.AreNotEqual(scene, singleton.scene);
+                    Assert.AreSame(singleton, kept.Resolved, "An object that Awake moved to DontDestroyOnLoad doesn't resolve.");
+                });
+
+                SceneManager.CreateScene("Other");
+                yield return SceneManager.UnloadSceneAsync(scene);
+                Check(() =>
+                {
+                    Assert.AreSame(singleton, GuidManager.ResolveGuid(singleton.GetComponent<AwakeReference>().reference.Guid),
+                        "The object lost its GUID with its scene.");
+                    Assert.IsNull(GuidManager.ResolveGuid(GuidTestFixture.Parse(Get("guid"))));
+                });
+                yield return new ExitPlayMode();
+            }
+
+            string failure = Get("failure");
+            Scene edited = SceneManager.GetSceneByPath(ScenePath);
+            bool unchanged = !edited.isDirty && !GuidRegistryUtility.FindRegistry(edited);
+            bool resolves = GuidManager.ResolveGuid(GuidTestFixture.Parse(Get("guid"))) == Find(edited, "Cube");
+            CleanUp();
+
+            Assert.IsEmpty(failure);
+            Assert.IsTrue(unchanged, "Play Mode left a registry in the scene.");
+            Assert.IsTrue(resolves, "Back in Edit Mode, the GUID doesn't resolve.");
+        }
+
+        [UnityTest]
+        public IEnumerator PlayMode_LoadingAScene_ResolvesItsReferencedObjects()
+        {
+            // Left over from a run that failed in Play Mode.
+            if (!EditorApplication.isPlayingOrWillChangePlaymode && Get("stage") == "load")
+            {
+                CleanUp();
+            }
+
+            if (Get("stage") == "")
+            {
+                GuidReference reference = SetUpReferencedScene();
+                Scene owner = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                new GameObject("Holder").AddComponent<GuidReferenceHolder>().gameObjectRef = reference;
+                Assert.IsTrue(EditorSceneManager.SaveScene(owner, CopyPath));
+                SetPlayModeOptions(EnterPlayModeOptions.DisableDomainReload);
+                SessionState.SetString(Key + "stage", "load");
+                yield return new EnterPlayMode();
+            }
+
+            if (EditorApplication.isPlaying)
+            {
+                yield return null;
+                GuidReference reference = Object.FindAnyObjectByType<GuidReferenceHolder>().gameObjectRef;
+                GameObject before = reference.GameObject;
+                var inAwake = new List<GameObject>();
+                Action onAwake = () => inAwake.Add(reference.GameObject);
+                var load = new LoadSceneParameters(LoadSceneMode.Additive);
+
+                AwakeReference.Awoken += onAwake;
+                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(ScenePath, load);
+                AwakeReference.Awoken -= onAwake;
+                Scene first = SceneManager.GetSceneAt(1);
+
+                LogAssert.Expect(LogType.Warning, new System.Text.RegularExpressions.Regex("already registered by 'Reload'"));
+                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(ScenePath, load);
+                Scene second = SceneManager.GetSceneAt(2);
+                Check(() =>
+                {
+                    Assert.IsNull(before);
+                    Assert.AreSame(Find(first, "Cube"), inAwake[0], "The loading scene's Awake still sees an unresolved reference.");
+                    Assert.AreSame(Find(first, "Cube"), reference.GameObject);
+                });
+
+                yield return SceneManager.UnloadSceneAsync(first);
+                Check(() => Assert.AreSame(Find(second, "Cube"), reference.GameObject, "The second copy doesn't take over."));
+                yield return new ExitPlayMode();
+            }
+
+            string failure = Get("failure");
+            CleanUp();
+            Assert.IsEmpty(failure);
+        }
+
+        /// <summary>The registry goes first, while the scene still has its other objects.</summary>
+        [UnityTest]
+        public IEnumerator PlayMode_UnloadingAScene_DoesntSearchIt()
+        {
+            // Left over from a run that failed in Play Mode.
+            if (!EditorApplication.isPlayingOrWillChangePlaymode && Get("stage") == "unload")
+            {
+                CleanUp();
+            }
+
+            if (Get("stage") == "")
+            {
+                SessionState.SetString(Key + "guid", SetUpScene().ToString());
+                Scene scene = SceneManager.GetActiveScene();
+                using var serializedObject = new SerializedObject(new GameObject("Asker").AddComponent<AwakeReference>());
+                Assert.IsTrue(GuidReferenceUtility.TryAssign(serializedObject.FindProperty("reference"), Find(scene, "Cube"), out string reason), reason);
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+                SetPlayModeOptions(EnterPlayModeOptions.DisableDomainReload);
+                SessionState.SetString(Key + "stage", "unload");
+                yield return new EnterPlayMode();
+            }
+
+            if (EditorApplication.isPlaying)
+            {
+                yield return EditorSceneManager.LoadSceneAsyncInPlayMode(ScenePath, new LoadSceneParameters(LoadSceneMode.Additive));
+                GUID guid = GuidTestFixture.Parse(Get("guid"));
+                int passes = ReferencedObjects.Passes;
+                var inCallback = new List<Object>();
+                Check(() => Assert.IsNotNull(GuidManager.ResolveGuid(guid, () => inCallback.Add(GuidManager.ResolveGuid(guid)))));
+
+                yield return SceneManager.UnloadSceneAsync(SceneManager.GetSceneByPath(ScenePath));
+                Check(() =>
+                {
+                    CollectionAssert.AreEqual(new Object[] { null }, inCallback, "The callback runs once, when the GUID no longer resolves.");
+                    Assert.AreEqual(passes, ReferencedObjects.Passes);
+                });
+                yield return new ExitPlayMode();
+            }
+
+            string failure = Get("failure");
+            CleanUp();
+            Assert.IsEmpty(failure);
+        }
+
+        /// <summary>
+        ///     Opens a saved scene without a registry. An object resolves a reference to the cube in its Awake, and another
+        ///     moves itself to DontDestroyOnLoad and then resolves itself.
+        /// </summary>
+        /// <returns>The reference to the cube.</returns>
+        private static GuidReference SetUpReferencedScene()
+        {
+            SessionState.SetString(Key + "guid", SetUpScene().ToString());
+            Scene scene = SceneManager.GetActiveScene();
+            GameObject cube = Find(scene, "Cube");
+            Object.DestroyImmediate(cube.GetComponent<BoxCollider>());
+            var asker = new GameObject("Asker").AddComponent<AwakeReference>();
+            var singleton = new GameObject("Singleton", typeof(BoxCollider)).AddComponent<AwakeReference>();
+            singleton.dontDestroyOnLoad = true;
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+
+            foreach ((AwakeReference holder, GameObject target) in new[] { (asker, cube), (singleton, singleton.gameObject) })
+            {
+                using var serializedObject = new SerializedObject(holder);
+                Assert.IsTrue(GuidReferenceUtility.TryAssign(serializedObject.FindProperty("reference"), target, out string reason), reason);
+            }
+
+            GuidTestFixture.DestroyRegistry(scene);
+            return asker.reference;
+        }
+
+        private static GameObject Find(Scene scene, string name)
+        {
+            return Array.Find(scene.GetRootGameObjects(), root => root.name == name);
+        }
+
         [TearDown]
         public void TearDown()
         {
@@ -372,11 +563,16 @@ namespace EmreeDev.UnityGuidReference.Tests
             return guid;
         }
 
-        /// <summary>Until <see cref="CleanUp" />, which puts the user's setting back.</summary>
         private static void DisableDomainReload()
         {
+            SetPlayModeOptions(EnterPlayModeOptions.DisableDomainReload);
+        }
+
+        /// <summary>Until <see cref="CleanUp" />, which puts the user's setting back.</summary>
+        private static void SetPlayModeOptions(EnterPlayModeOptions options)
+        {
             SessionState.SetInt(Key + "options", (int)EditorSettings.enterPlayModeOptions);
-            EditorSettings.enterPlayModeOptions = EnterPlayModeOptions.DisableDomainReload;
+            EditorSettings.enterPlayModeOptions = options;
         }
 
         /// <summary>Runs checks in Play Mode and keeps a failure for later, so the test always leaves Play Mode.</summary>

@@ -11,7 +11,8 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Finds the targets that no registry lists, by the scene, fileID and type that each reference stores. Only in Edit Mode.
+    ///     Finds the targets that no registry lists, by the scene, fileID and type that each reference stores.
+    ///     In Play Mode, it also adds them to their scene's registry, as in a build.
     /// </summary>
     /// <remarks>
     ///     Unity can't find an object by fileID without reading its whole scene. So one pass looks for all of a scene's
@@ -30,6 +31,10 @@ namespace EmreeDev.UnityGuidReference.Editor
         // For each open scene. By handle, because a Scene as the key allocates.
         private static readonly Dictionary<SceneHandle, FoundObjects> Found = new Dictionary<SceneHandle, FoundObjects>();
 
+        // Objects in DontDestroyOnLoad have no GlobalObjectId. Only this internal method still knows their fileID.
+        private static readonly Func<Object, ulong> GetFileIdHint = (Func<Object, ulong>)Delegate.CreateDelegate(
+            typeof(Func<Object, ulong>), typeof(Unsupported), "GetFileIDHint", false, false);
+
         private static bool _savedAs;
 
         static ReferencedObjects()
@@ -42,6 +47,17 @@ namespace EmreeDev.UnityGuidReference.Editor
             EditorSceneManager.sceneOpened += (_, _) => Refresh(notify: true);
             EditorSceneManager.sceneClosed += _ => Refresh(notify: true);
 
+            // Only sent in Play Mode.
+            SceneManager.sceneLoaded += (scene, _) =>
+            {
+                AddNewScenes();
+                if (Found.TryGetValue(scene.handle, out FoundObjects found))
+                {
+                    found.HasLoaded = true;
+                }
+            };
+            SceneManager.sceneUnloaded += scene => Found.Remove(scene.handle);
+
             // Save As gives the open scene another asset GUID.
             EditorSceneManager.sceneSaving += (scene, path) => _savedAs |= path != scene.path;
             EditorSceneManager.sceneSaved += _ =>
@@ -52,6 +68,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
             };
 
+            // Not once Play Mode has started, because its scenes were searched as they loaded.
             EditorApplication.playModeStateChanged += state =>
             {
                 if (state is PlayModeStateChange.ExitingEditMode or PlayModeStateChange.EnteredEditMode)
@@ -64,7 +81,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>The number of passes over a scene, for tests.</summary>
         internal static int Passes { get; private set; }
 
-        private static bool CanSearch => GuidRegistryUtility.IsEditing && !BuildPipeline.isBuildingPlayer;
+        /// <summary>Not while Play Mode starts or ends, or while a player builds.</summary>
+        private static bool CanSearch =>
+            Application.isPlaying == EditorApplication.isPlayingOrWillChangePlaymode && !BuildPipeline.isBuildingPlayer;
 
         /// <summary>Drops closed scenes and destroyed objects.</summary>
         /// <param name="searchAgain">Whether objects may have come back, so that missing ones are looked for again.</param>
@@ -118,6 +137,19 @@ namespace EmreeDev.UnityGuidReference.Editor
             _savedAs = false;
             Found.Clear();
             OnReferencesChanged();
+        }
+
+        /// <summary>Searches a scene that Play Mode loaded, before its objects can move to another one.</summary>
+        internal static void OnSceneLoaded(Scene scene)
+        {
+            if (GuidReferenceIndex.Existing != null && CanSearch)
+            {
+                AddNewScenes();
+                if (TryGetFound(scene, out FoundObjects found))
+                {
+                    Search(found);
+                }
+            }
         }
 
         /// <summary>The live object for a GUID that no index resolves, or null.</summary>
@@ -184,13 +216,13 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             AddNewScenes();
-            if (!Found.TryGetValue(scene.handle, out FoundObjects found) || found.SceneGuid.Empty())
+            if (!TryGetFound(scene, out FoundObjects found) || found.SceneGuid.Empty())
             {
                 return;
             }
 
             BuildTables();
-            ulong fileId = GetFileId(obj);
+            ulong fileId = GetFileId(obj, false);
             if (!_targetsByScene.TryGetValue(found.SceneGuid, out Dictionary<ulong, List<CachedTarget>> byFileId) ||
                 !byFileId.TryGetValue(fileId, out List<CachedTarget> targets))
             {
@@ -206,7 +238,11 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
             }
 
-            found.Objects[fileId] = obj;
+            // In Play Mode, a pass has to find it, because that also adds it to the registry.
+            if (!Application.isPlaying)
+            {
+                found.Objects[fileId] = obj;
+            }
         }
 
         /// <summary>The target's object if its scene is open, or null.</summary>
@@ -214,7 +250,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
-                if (!Found.TryGetValue(SceneManager.GetSceneAt(i).handle, out FoundObjects found) || found.SceneGuid != target.Scene)
+                if (!TryGetFound(SceneManager.GetSceneAt(i), out FoundObjects found) || found.SceneGuid != target.Scene)
                 {
                     continue;
                 }
@@ -243,9 +279,14 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            static bool IsListed(CachedTarget target)
+            // In Play Mode, another copy of the scene may list them, but goes when that one unloads.
+            bool isPlaying = Application.isPlaying;
+            GuidRegistry registry = isPlaying ? GuidRegistryUtility.FindRegistry(known.Scene) : null;
+            bool IsListed(CachedTarget target)
             {
-                return GuidLookup.TryFind(target.Guid, out Object listed) && listed;
+                return isPlaying
+                    ? registry && registry.Index.TryResolve(target.Guid, out Object listed) && listed
+                    : GuidLookup.TryFind(target.Guid, out listed) && listed;
             }
 
             HashSet<ulong> missing = targets.Where(pair => !known.Objects.ContainsKey(pair.Key) && !pair.Value.TrueForAll(IsListed))
@@ -266,6 +307,39 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 known.Objects.Add(fileId, null);
             }
+
+            if (!isPlaying)
+            {
+                return;
+            }
+
+            // A copy, because callbacks can change the tables.
+            (CachedTarget, Object)[] added = found.SelectMany(pair => targets[pair.Key]
+                .Where(target => target.HasTypeOf(pair.Value) && !IsListed(target)).Select(target => (target, pair.Value))).ToArray();
+            if (added.Length == 0)
+            {
+                return;
+            }
+
+            registry = registry ? registry : GuidRegistryUtility.CreateRegistry(known.Scene);
+
+            // After a script reload in Play Mode, the lookup has lost its registries.
+            if (!GuidLookup.Registries.Contains(registry))
+            {
+                GuidLookup.AddRegistry(registry);
+            }
+
+            foreach ((CachedTarget target, Object obj) in added)
+            {
+                // The first object keeps a GUID that two targets share.
+                if (!IsListed(target))
+                {
+                    registry.Index.Set(target.Guid, obj);
+                }
+            }
+
+            GuidLookup.WarnShared(registry);
+            GuidLookup.NotifyChanged();
         }
 
         /// <summary>The scene's objects with one of the <paramref name="missing" /> fileIDs, which are removed from it.</summary>
@@ -273,8 +347,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             var found = new Dictionary<ulong, Object>();
             var components = new List<Component>();
-            foreach (GameObject root in scene.GetRootGameObjects())
+            foreach (GameObject root in GetRoots(scene))
             {
+                bool moved = root.scene != scene;
                 root.GetComponentsInChildren(true, components);
                 foreach (Component component in components)
                 {
@@ -285,10 +360,13 @@ namespace EmreeDev.UnityGuidReference.Editor
                     }
 
                     Object obj = component is Transform ? component.gameObject : component;
-                    ulong fileId = GetFileId(obj);
-                    if (missing.Remove(fileId))
+                    ulong fileId = GetFileId(obj, moved);
+
+                    // A moved object with a GUID is from another copy of the scene.
+                    if (missing.Contains(fileId) && !(moved && GuidLookup.HasGuid(obj)))
                     {
                         found.Add(fileId, obj);
+                        missing.Remove(fileId);
                     }
                 }
 
@@ -301,9 +379,32 @@ namespace EmreeDev.UnityGuidReference.Editor
             return found;
         }
 
-        private static ulong GetFileId(Object obj)
+        /// <summary>The scene's roots, and in Play Mode the ones that an Awake may have moved to DontDestroyOnLoad.</summary>
+        private static IEnumerable<GameObject> GetRoots(Scene scene)
         {
-            return GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(obj));
+            GameObject[] roots = scene.GetRootGameObjects();
+            if (!Application.isPlaying || GetFileIdHint == null)
+            {
+                return roots;
+            }
+
+            // The only way to that scene is an object in it.
+            var probe = new GameObject();
+            Object.DontDestroyOnLoad(probe);
+            Scene moved = probe.scene;
+            Object.DestroyImmediate(probe);
+            return roots.Concat(moved.GetRootGameObjects());
+        }
+
+        private static ulong GetFileId(Object obj, bool moved)
+        {
+            return moved ? GetFileIdHint(obj) : GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(obj));
+        }
+
+        /// <summary>False for a scene that is unloading, because its GUIDs go with its registry.</summary>
+        private static bool TryGetFound(Scene scene, out FoundObjects found)
+        {
+            return Found.TryGetValue(scene.handle, out found) && (scene.isLoaded || !found.HasLoaded);
         }
 
         private static void AddNewScenes()
@@ -327,8 +428,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
+                // In an Awake, the scene isn't loaded yet but has its objects. Counting them is slow.
                 scene = SceneManager.GetSceneAt(i);
-                if (!Found.ContainsKey(scene.handle) && scene.isLoaded)
+                if (!Found.ContainsKey(scene.handle) && (Application.isPlaying ? scene.rootCount > 0 : scene.isLoaded))
                 {
                     return true;
                 }
@@ -388,6 +490,9 @@ namespace EmreeDev.UnityGuidReference.Editor
             internal readonly Scene Scene;
             internal readonly GUID SceneGuid;
 
+            /// <summary>False from its objects' first Awake until it has loaded.</summary>
+            internal bool HasLoaded;
+
             /// <summary>By fileID. Null for an object that the scene doesn't have.</summary>
             internal readonly Dictionary<ulong, Object> Objects = new Dictionary<ulong, Object>();
 
@@ -395,6 +500,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 Scene = scene;
                 SceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
+                HasLoaded = scene.isLoaded;
             }
         }
     }

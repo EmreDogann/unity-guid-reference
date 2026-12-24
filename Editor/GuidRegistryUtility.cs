@@ -300,13 +300,8 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return registry;
             }
 
-            var go = new GameObject(GuidRegistry.ObjectName)
-            {
-                hideFlags = HideFlags.HideInHierarchy | HideFlags.NotEditable
-            };
-            SceneManager.MoveGameObjectToScene(go, scene);
-            registry = go.AddComponent<GuidRegistry>();
-            Undo.RegisterCreatedObjectUndo(go, "Create GUID Registry");
+            registry = CreateRegistry(scene);
+            Undo.RegisterCreatedObjectUndo(registry.gameObject, "Create GUID Registry");
 
             // That ended the recording of the registries the open scope changed, which can still change.
             foreach (GuidRegistry edited in Edited)
@@ -315,6 +310,17 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             return registry;
+        }
+
+        /// <summary>Adds an empty registry to the scene, without Undo.</summary>
+        internal static GuidRegistry CreateRegistry(Scene scene)
+        {
+            var go = new GameObject(GuidRegistry.ObjectName)
+            {
+                hideFlags = HideFlags.HideInHierarchy | HideFlags.NotEditable
+            };
+            SceneManager.MoveGameObjectToScene(go, scene);
+            return go.AddComponent<GuidRegistry>();
         }
 
         /// <summary>

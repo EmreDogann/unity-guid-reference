@@ -159,7 +159,7 @@ namespace EmreeDev.UnityGuidReference
         ///     Warns about the GUIDs a new registry shares with a loaded scene, as when a scene is loaded twice. None for
         ///     the runtime index: a survivor's scene loading again is the usual DontDestroyOnLoad pattern.
         /// </summary>
-        private static void WarnShared(GuidRegistry registry)
+        internal static void WarnShared(GuidRegistry registry)
         {
             int shared = 0;
             Object holder = null;
@@ -319,7 +319,8 @@ namespace EmreeDev.UnityGuidReference
         {
             bool found = TryFind(guid, out target);
 #if UNITY_EDITOR
-            if (!target && EditorResolve?.Invoke(guid, cachedTarget) is { } referenced)
+            // While playing, a destroyed target can't come back.
+            if (!target && !(found && Application.isPlaying) && EditorResolve?.Invoke(guid, cachedTarget) is { } referenced)
             {
                 target = referenced;
                 return true;
