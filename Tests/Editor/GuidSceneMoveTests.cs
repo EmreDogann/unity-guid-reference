@@ -81,6 +81,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 DropInHierarchy(mover, anchor);
                 Assert.AreEqual(second, mover.scene, "The drop didn't move the object.");
                 yield return null;
+                yield return null;
             }
             finally
             {
@@ -95,8 +96,42 @@ namespace EmreeDev.UnityGuidReference.Tests
             Undo.PerformUndo();
             yield return null;
             Assert.AreEqual(first, mover.scene);
-            CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover), "Undo brought back a blank entry.");
+            CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(mover), "Undo didn't bring back the entry.");
             CollectionAssert.AreEqual(new[] { childGuid }, GuidUtility.GetGuids(child));
+        }
+
+        [UnityTest]
+        public IEnumerator HierarchyDrop_AcrossScenes_StillWarnsAboutOtherReferences([Values] bool withGuid)
+        {
+            Scene first = CreateScene("First");
+            Scene second = CreateScene("Second", true);
+            GameObject mover = CreateGameObject(first, "Mover");
+            GameObject anchor = CreateGameObject(second, "Anchor");
+            CreateGameObject(first, "Joint").AddComponent<FixedJoint>().connectedBody = mover.AddComponent<Rigidbody>();
+            if (withGuid)
+            {
+                CreateGuid(mover);
+            }
+
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+            var warnings = 0;
+            Application.LogCallback count = (message, _, _) => warnings += message.Contains("Cross scene reference") ? 1 : 0;
+            Application.logMessageReceived += count;
+            try
+            {
+                DropInHierarchy(mover, anchor);
+                yield return null;
+                yield return null;
+            }
+            finally
+            {
+                Application.logMessageReceived -= count;
+            }
+
+            Assert.AreEqual(second, mover.scene, "The drop didn't move the object.");
+            Assert.AreEqual(1, warnings, "Only the joint's reference should be reported.");
+            Assert.IsTrue(EditorSceneManager.preventCrossSceneReferences, "Unity's check is still off.");
         }
 
         [UnityTest]
@@ -109,7 +144,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             DropInHierarchy(mover, anchor);
             Assert.AreEqual(anchor.transform, mover.transform.parent, "The drop didn't reparent the object.");
-            Assert.AreSame(mover, GuidRegistryUtility.FindRegistry(scene).entries[0].target, "The drop blanked an entry.");
+            Assert.AreSame(mover, GuidRegistryUtility.FindRegistry(scene).entries[0].target, "The drop changed the entry.");
             yield return null;
             yield return null;
 

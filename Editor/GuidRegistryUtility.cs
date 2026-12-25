@@ -134,8 +134,6 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private static void OnChangesPublished(ref ObjectChangeEventStream stream)
         {
-            // The hidden entries have to be restored first, because MoveStrayEntries records the registries for Undo.
-            GuidHierarchyDrop.RestoreHiddenEntries();
             if (!IsEditing)
             {
                 return;
