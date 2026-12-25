@@ -192,16 +192,15 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(SceneGuidOf(copy), GuidRegistryUtility.FindRegistry(copy).sceneGuid);
         }
 
-        /// <summary>Addressables builds pass no report.</summary>
         [Test]
-        public void SceneProcessor_WithoutAReport_ClearsACopy()
+        public void SceneProcessor_InABuild_ClearsACopy()
         {
             Scene scene = CreateOriginal(out _, out _);
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             registry.sceneGuid = "70000000000000000000000000000001";
 
             LogAssert.Expect(LogType.Log, new Regex(@"Cleared 2 GUID\(s\) from '.*A\.unity'"));
-            new GuidSceneRepair.SceneProcessor().OnProcessScene(scene, null);
+            new GuidSceneRepair.SceneProcessor().OnProcessScene(scene, default);
 
             CollectionAssert.IsEmpty(registry.entries);
         }

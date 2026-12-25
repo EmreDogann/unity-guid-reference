@@ -18,7 +18,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         private readonly List<Object> _created = new List<Object>();
         private readonly List<Scene> _scenes = new List<Scene>();
 
-        /// <summary>The copy of the runtime test scene that the last <see cref="LoadTestScene" /> loaded.</summary>
+        /// <summary>The scene that the last <see cref="LoadTestScene" /> loaded.</summary>
         protected Scene TestScene { get; private set; }
 
         [UnityTearDown]
@@ -46,10 +46,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             _scenes.Clear();
         }
 
-        /// <summary>Loads another copy of the runtime test scene, additively.</summary>
-        protected IEnumerator LoadTestScene()
+        /// <summary>Loads another copy of a runtime test scene, additively.</summary>
+        protected IEnumerator LoadTestScene(string name = RuntimeTestData.SceneName)
         {
-            yield return SceneManager.LoadSceneAsync(RuntimeTestData.SceneName, LoadSceneMode.Additive);
+            yield return SceneManager.LoadSceneAsync(name, LoadSceneMode.Additive);
             TestScene = SceneManager.GetSceneAt(SceneManager.sceneCount - 1);
             _scenes.Add(TestScene);
         }

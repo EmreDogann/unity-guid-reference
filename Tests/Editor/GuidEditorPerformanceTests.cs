@@ -151,6 +151,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 }, () => Assert.AreSame(objects[^2], unsaved.GameObject));
                 double tables = Perf.Measure($"Grouping the targets, {setup}", 1, ReferencedObjects.OnReferencesChanged,
                     () => GuidManager.ResolveGuid(Perf.MakeGuid(2, 7)));
+                double lists = Perf.Measure($"Comparing the scenes' lists, {setup}", 1, () => SceneBuildDependencies.UpdateAll());
 
                 // Every tenth object is a target, but not the first of each ten.
                 double byObject = Perf.Measure($"GUIDs of objects without one, {setup}", 1000, () =>
@@ -180,6 +181,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Assert.Less(search, 500000, "Searching takes over 500 ms.");
                 Assert.Less(unsavedRead, 500000, "Reading a reference that isn't saved takes over 500 ms.");
                 Assert.Less(tables, 100000, "Grouping the targets takes over 100 ms.");
+                Assert.Less(lists, 100000, "Comparing the scenes' lists takes over 100 ms.");
                 Assert.Less(byObject, 20, "Asking for an object's GUID takes over 20 \u00b5s.");
                 Assert.Less(read, 20, "Reading a broken reference takes over 20 \u00b5s.");
                 Assert.Less(refresh, 30000, "Checking takes over 30 ms.");

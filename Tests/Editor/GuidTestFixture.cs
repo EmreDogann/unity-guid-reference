@@ -83,12 +83,26 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>Assigns <paramref name="target" /> to the reference at <paramref name="path" />, as its field does.</summary>
-        protected static GUID Assign(Object holder, string path, Object target)
+        internal static GUID Assign(Object holder, string path, Object target)
         {
             using var serializedObject = new SerializedObject(holder);
             SerializedProperty property = serializedObject.FindProperty(path);
             Assert.IsTrue(GuidReferenceUtility.TryAssign(property, target, out string reason), reason);
             return GuidReferenceUtility.GetGuid(property);
+        }
+
+        /// <summary>
+        ///     Saves a new asset with a reference to <paramref name="target" />, whose GUID only the asset then has.
+        /// </summary>
+        protected static GUID SaveReference(string name, Object target)
+        {
+            var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
+            AssetDatabase.CreateAsset(asset, AssetPath(name));
+            GUID guid = Assign(asset, "reference", target);
+            Assert.IsTrue(SceneObjects.TryGetScene(target, out Scene scene));
+            DestroyRegistry(scene);
+            AssetDatabase.SaveAssets();
+            return guid;
         }
 
         internal static GUID Parse(string text)
@@ -145,6 +159,11 @@ namespace EmreeDev.UnityGuidReference.Tests
         protected static string ScenePath(string name)
         {
             return $"{TempFolder}/{name}.unity";
+        }
+
+        protected static string AssetPath(string name)
+        {
+            return $"{TempFolder}/{name}.asset";
         }
 
         protected static string PrefabPath(string name)

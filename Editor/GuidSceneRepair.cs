@@ -2,8 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using UnityEditor;
-using UnityEditor.Build;
-using UnityEditor.Build.Reporting;
+using UnityEditor.Build.Content;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -322,16 +321,22 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Clears copied scenes as a build processes them. The scene file is left as it is.
+        ///     As a build processes a scene, clears it if it's a copy, then adds the entries that its references need. The
+        ///     scene file is left as it is.
         /// </summary>
-        internal sealed class SceneProcessor : IProcessSceneWithReport
+        internal sealed class SceneProcessor : AssetPostprocessor
         {
-            public int callbackOrder => 0;
+            /// <summary>To raise when a build's scenes should come out different, or Unity reuses those it built before.</summary>
+            internal const uint Version = 1;
 
-            public void OnProcessScene(Scene scene, BuildReport report)
+            public override uint GetVersion()
             {
-                // Not told by the report, which is null in Addressables builds too.
-                if (Application.isPlaying)
+                return Version;
+            }
+
+            internal void OnProcessScene(Scene scene, SceneImportContext sceneContext)
+            {
+                if (sceneContext.loadingReason == ProcessSceneMode.PlayMode)
                 {
                     ReferencedObjects.OnSceneLoaded(scene);
                     return;
@@ -343,6 +348,8 @@ namespace EmreeDev.UnityGuidReference.Editor
                     // The copy's references to those GUIDs would resolve to the original's objects.
                     GuidReferenceUtility.ClearReferences(scene, lostGuids);
                 }
+
+                SceneBuildDependencies.AddEntries(scene, registry);
             }
         }
     }

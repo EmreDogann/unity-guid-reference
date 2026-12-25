@@ -39,6 +39,23 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(colliderRef.Component == null);
         }
 
+        /// <summary>In a player, by the entries that its build added.</summary>
+        [UnityTest]
+        public IEnumerator SerializedReferences_ResolveInASceneSavedWithoutARegistry()
+        {
+            yield return LoadTestScene();
+            var holder = FindRoot(TestScene, HolderName).GetComponent<GuidReferenceHolder>();
+            Assert.IsNull(holder.array[0].GameObject);
+
+            yield return LoadTestScene(ReferencedSceneName);
+            GameObject plain = FindRoot(TestScene, PlainName);
+            Assert.AreSame(plain, holder.array[0].GameObject);
+            Assert.AreSame(FindRoot(TestScene, CrateName).transform.GetChild(0).gameObject, holder.array[1].GameObject);
+            Assert.AreSame(plain.GetComponent<BoxCollider>(), holder.list[0].Component);
+            Assert.AreSame(plain, GuidManager.ResolveGuid(holder.array[0].Guid));
+            Assert.AreEqual(3, FindRegistry(TestScene).Index.Guids.Count);
+        }
+
         [UnityTest]
         public IEnumerator CodeBuiltReferences_ResolveWithoutADrawer()
         {

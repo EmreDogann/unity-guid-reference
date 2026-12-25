@@ -10,11 +10,13 @@ using UnityEngine.TestTools;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Builds the scene the PlayMode tests load (see <see cref="RuntimeTestData" />) and adds it to the build
+    ///     Builds the scenes the PlayMode tests load (see <see cref="RuntimeTestData" />) and adds them to the build
     ///     settings.
     /// </summary>
     public class RuntimeTestScenes : IPrebuildSetup, IPostBuildCleanup
     {
+        private static readonly string[] ScenePaths = { RuntimeTestData.ScenePath, RuntimeTestData.ReferencedScenePath };
+
         public void Setup()
         {
             Create();
@@ -68,6 +70,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             holder.colliderRef = new GuidReference<BoxCollider>(RuntimeTestData.ColliderGuid);
 
             EditorSceneManager.SaveScene(scene, RuntimeTestData.ScenePath);
+            CreateReferencedScene(holder, crateAsset);
+            EditorSceneManager.SaveScene(scene);
             Undo.ClearAll();
 
             if (previousSetup.Length > 0 && previousSetup.All(s => !string.IsNullOrEmpty(s.path)))
@@ -80,6 +84,23 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
         }
 
+        private static void CreateReferencedScene(GuidReferenceHolder holder, GameObject crateAsset)
+        {
+            Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            var plain = new GameObject(RuntimeTestData.PlainName);
+            SceneManager.MoveGameObjectToScene(plain, scene);
+            var collider = plain.AddComponent<BoxCollider>();
+            var crate = (GameObject)PrefabUtility.InstantiatePrefab(crateAsset, scene);
+            EditorSceneManager.SaveScene(scene, RuntimeTestData.ReferencedScenePath);
+
+            holder.array = new[] { new GuidReference(), new GuidReference() };
+            holder.list = new List<GuidReference<BoxCollider>> { new GuidReference<BoxCollider>() };
+            GuidTestFixture.Assign(holder, "array.Array.data[0]", plain);
+            GuidTestFixture.Assign(holder, "array.Array.data[1]", crate.transform.GetChild(0).gameObject);
+            GuidTestFixture.Assign(holder, "list.Array.data[0]", collider);
+            GuidTestFixture.DestroyRegistry(scene);
+        }
+
         internal static void Delete()
         {
             if (AssetDatabase.IsValidFolder(RuntimeTestData.Folder))
@@ -90,18 +111,15 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         private static void AddToBuildSettings()
         {
-            List<EditorBuildSettingsScene> scenes = EditorBuildSettings.scenes.ToList();
-            if (scenes.All(s => s.path != RuntimeTestData.ScenePath))
-            {
-                scenes.Add(new EditorBuildSettingsScene(RuntimeTestData.ScenePath, true));
-                EditorBuildSettings.scenes = scenes.ToArray();
-            }
+            RemoveFromBuildSettings();
+            EditorBuildSettings.scenes = EditorBuildSettings.scenes
+                .Concat(ScenePaths.Select(path => new EditorBuildSettingsScene(path, true))).ToArray();
         }
 
         private static void RemoveFromBuildSettings()
         {
             EditorBuildSettings.scenes =
-                EditorBuildSettings.scenes.Where(s => s.path != RuntimeTestData.ScenePath).ToArray();
+                EditorBuildSettings.scenes.Where(s => !ScenePaths.Contains(s.path)).ToArray();
         }
     }
 }

@@ -347,7 +347,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>The scene's objects with one of the <paramref name="missing" /> fileIDs, which are removed from it.</summary>
-        private static Dictionary<ulong, Object> Find(Scene scene, HashSet<ulong> missing)
+        internal static Dictionary<ulong, Object> Find(Scene scene, HashSet<ulong> missing)
         {
             var found = new Dictionary<ulong, Object>();
             var components = new List<Component>();
@@ -456,7 +456,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             IEnumerable<CachedTarget> targets = Lines.Values;
             if (withIndex)
             {
-                targets = GuidReferenceIndex.Current.Files.Values.SelectMany(file => file.References).Concat(targets);
+                targets = GuidReferenceIndex.Current.References.Concat(targets);
             }
 
             _hasIndex = withIndex;

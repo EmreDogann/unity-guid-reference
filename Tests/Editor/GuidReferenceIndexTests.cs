@@ -53,7 +53,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         private static GUID[] FindTargets(Scene scene)
         {
             GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
-            return GuidReferenceIndex.Current.Files.Values.SelectMany(file => file.References)
+            return GuidReferenceIndex.Current.References
                 .Where(target => target.Scene == sceneGuid).Select(target => target.Guid).Distinct().ToArray();
         }
 

@@ -29,22 +29,11 @@ namespace EmreeDev.UnityGuidReference.Editor
         // By asset path, without empty ones.
         private readonly Dictionary<string, FileGuids> _files = new Dictionary<string, FileGuids>(StringComparer.Ordinal);
 
-        /// <summary>The project's index. Waits for the background scan if that still runs.</summary>
-        internal static GuidReferenceIndex Current
-        {
-            get
-            {
-                if (Existing == null)
-                {
-                    GuidFileScan scan = TakeScan() ?? CreateScan();
-                    scan.Finish();
-                    _current = scan.Index;
-                    _current.Save(CachePath);
-                }
+        // The cache may lack what Unity imported without this package.
+        private bool _isFromCache;
 
-                return _current;
-            }
-        }
+        /// <summary>The project's index. Waits for the background scan if that still runs.</summary>
+        internal static GuidReferenceIndex Current => Existing ?? Make();
 
         /// <summary>The project's index, or null if there is none yet.</summary>
         internal static GuidReferenceIndex Existing => _current ??= Scan == null ? Load(CachePath) : null;
@@ -54,6 +43,30 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         /// <summary>The files with a reference or a registry entry, by asset path.</summary>
         internal IReadOnlyDictionary<string, FileGuids> Files => _files;
+
+        /// <summary>The targets of every file's references. One can come several times.</summary>
+        internal IEnumerable<CachedTarget> References => _files.Values.SelectMany(file => file.References);
+
+        /// <summary>Ends the background scan, or reads every file if none runs.</summary>
+        private static GuidReferenceIndex Make()
+        {
+            GuidFileScan scan = TakeScan() ?? CreateScan();
+            scan.Finish();
+            _current = scan.Index;
+            _current.Save(CachePath);
+            SceneBuildDependencies.RequestUpdate();
+            return _current;
+        }
+
+        /// <summary>Reads every file for a build, unless that was done since the last script reload.</summary>
+        internal static void EnsureComplete()
+        {
+            if (_current == null || _current._isFromCache)
+            {
+                Make();
+                ReferencedObjects.OnReferencesChanged();
+            }
+        }
 
         [InitializeOnLoadMethod]
         private static void ScanIfNeeded()
@@ -210,7 +223,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                     return null;
                 }
 
-                var index = new GuidReferenceIndex();
+                var index = new GuidReferenceIndex { _isFromCache = true };
                 for (int remaining = reader.ReadInt32(); remaining > 0; remaining--)
                 {
                     index._files.Add(reader.ReadString(), new FileGuids(ReadArray<CachedTarget>(reader), ReadArray<GUID>(reader)));
@@ -263,6 +276,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 {
                     _current.Save(CachePath);
                     ReferencedObjects.OnReferencesChanged();
+                    SceneBuildDependencies.RequestUpdate();
                 }
             }
         }

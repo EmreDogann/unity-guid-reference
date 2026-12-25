@@ -299,14 +299,10 @@ namespace EmreeDev.UnityGuidReference.Tests
         [Test]
         public void DeletingTheLastReference_RemovesTheGuid()
         {
-            var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
-            AssetDatabase.CreateAsset(asset, $"{TempFolder}/A.asset");
-            GUID guid = Assign(asset, "reference", _cube);
-            AssetDatabase.SaveAssets();
-            DestroyRegistry(_targets);
+            GUID guid = SaveReference("A", _cube);
             Assert.AreSame(_cube, GuidManager.ResolveGuid(guid));
 
-            AssetDatabase.DeleteAsset($"{TempFolder}/A.asset");
+            AssetDatabase.DeleteAsset(AssetPath("A"));
             Assert.IsFalse(GuidManager.IsRegistered(guid));
         }
 
@@ -375,7 +371,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreSame(_cube, GuidManager.ResolveGuid(guid));
         }
 
-        /// <summary>Builds only know registries.</summary>
         [Test]
         public void AssigningAgain_AddsTheSameGuidToTheRegistry()
         {

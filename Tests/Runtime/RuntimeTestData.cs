@@ -8,6 +8,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         public const string Folder = "Assets/__GuidPlayModeTests";
         public const string SceneName = "GuidRegistryRuntime";
         public const string ScenePath = Folder + "/" + SceneName + ".unity";
+        public const string ReferencedSceneName = "GuidReferencedRuntime";
+        public const string ReferencedScenePath = Folder + "/" + ReferencedSceneName + ".unity";
         public const string CratePrefabPath = Folder + "/Crate.prefab";
 
         public const string PlainName = "Plain";
@@ -15,7 +17,10 @@ namespace EmreeDev.UnityGuidReference.Tests
         public const string CrateName = "Crate";
         public const string LidName = "Lid";
 
-        /// <summary>A <see cref="GuidReferenceHolder" /> that references Plain and its collider.</summary>
+        /// <summary>
+        ///     A <see cref="GuidReferenceHolder" /> that references Plain and its collider, and in its array and list the Plain,
+        ///     Lid and collider of the referenced scene, which has no registry.
+        /// </summary>
         public const string HolderName = "Holder";
 
         // Not in sorted order on purpose: the registry sorts them.
