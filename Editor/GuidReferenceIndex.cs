@@ -64,14 +64,11 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            // Later, because Unity may still be importing.
-            EditorApplication.delayCall += () =>
+            // When the Editor starts, this is behind its splash screen, before Unity imports what changed.
+            if (Existing == null)
             {
-                if (Existing == null && Scan == null)
-                {
-                    StartScan(BackgroundThreads);
-                }
-            };
+                StartScan(BackgroundThreads);
+            }
 
             // The game's lookups must not have to wait.
             EditorApplication.playModeStateChanged += state =>
@@ -155,25 +152,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             return new GuidFileScan(this, changed).Finish() || updated;
-        }
-
-        /// <returns>Null if the file is gone, or the known content if it can't be read.</returns>
-        internal FileGuids Read(string path, string filePath)
-        {
-            try
-            {
-                return GuidFileReader.Read(filePath);
-            }
-            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
-            {
-                if (!File.Exists(filePath))
-                {
-                    return null;
-                }
-
-                Debug.LogWarning($"[GuidReference] Couldn't read '{path}', so new references in it may not resolve: {exception.Message}");
-                return _files.TryGetValue(path, out FileGuids known) ? known : null;
-            }
         }
 
         internal bool Set(string path, FileGuids file)

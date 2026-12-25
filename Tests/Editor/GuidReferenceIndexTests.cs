@@ -269,6 +269,53 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.AreEqual(new[] { inAdded }, FindReferences($"{TempFolder}/Added.asset"));
         }
 
+        /// <summary>A file that keeps its write time shows that it isn't read again, because its new content is missed.</summary>
+        [Test]
+        public void FilesImportedDuringAScan_AreOnlyReadAgain_IfTheyChanged()
+        {
+            const string folder = "Temp/GuidFileScanTests";
+            string[] paths = new[] { "Same", "Written", "MovedAndBack" }.Select(name => $"{folder}/{name}.asset").ToArray();
+            var before = GUID.Generate();
+            var after = GUID.Generate();
+            static string Line(GUID guid)
+            {
+                return $"guidref/{guid}/{GUID.Generate()}/5/{typeof(GameObject).FullName}/";
+            }
+
+            Directory.CreateDirectory(folder);
+            try
+            {
+                foreach (string path in paths)
+                {
+                    File.WriteAllText(path, Line(before));
+                    File.SetLastWriteTimeUtc(path, File.GetLastWriteTimeUtc(path).AddHours(-1));
+                }
+
+                var scan = new GuidFileScan(new GuidReferenceIndex(), paths);
+                scan.UseThreads(1);
+                Assert.IsTrue(SpinWait.SpinUntil(() => scan.IsDone, 60000));
+                foreach (string path in paths)
+                {
+                    System.DateTime written = File.GetLastWriteTimeUtc(path);
+                    File.WriteAllText(path, Line(after));
+                    if (path != paths[1])
+                    {
+                        File.SetLastWriteTimeUtc(path, written);
+                    }
+                }
+
+                scan.ReadAgain(new string[0], new[] { paths[2] });
+                scan.ReadAgain(paths, new string[0]);
+                Assert.IsTrue(scan.Finish());
+                CollectionAssert.AreEqual(new[] { before, after, after },
+                    paths.Select(path => scan.Index.Files[path].References.Single().Guid));
+            }
+            finally
+            {
+                Directory.Delete(folder, true);
+            }
+        }
+
         [UnityTest]
         public IEnumerator Scan_EndsByItself_AndSavesTheCache()
         {
