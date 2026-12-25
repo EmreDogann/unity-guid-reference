@@ -283,9 +283,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID listedGuid = AddMergedGuid(_targets, listed);
             expected.Add(listedGuid, listed);
             var holder = CreateGameObject(_owner, "Holder").AddComponent<GuidReferenceHolder>();
-            GUID unsavedGuid = AssignReference(holder, "gameObjectRef", unsaved);
+            AssignReference(holder, "gameObjectRef", unsaved);
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(_targets);
-            GuidRegistryUtility.RemoveEntry(registry, unsavedGuid, unsaved);
 
             new GuidSceneRepair.SceneProcessor().OnProcessScene(_targets, default);
             Assert.AreSame(registry, GuidRegistryUtility.FindRegistry(_targets));

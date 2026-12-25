@@ -37,7 +37,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         internal static Func<GUID, string, Object> EditorResolveReferencedGuid;
 
-        /// <summary>Adds the GUIDs that saved references use for an object, even if no registry lists them.</summary>
+        /// <summary>Adds the GUIDs that references use for an object, even if no registry lists them.</summary>
         internal static Action<Object, List<GUID>> EditorCollectReferencedGuids;
 
         /// <summary>

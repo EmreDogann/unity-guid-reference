@@ -133,7 +133,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject inSecond = CreateGameObject(second, "InSecond");
             GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid, inSecond);
 
-            Assert.IsFalse(GuidUtility.HasRegisteredGuid(inSecond));
+            Assert.IsFalse(GuidLookup.HasRegisteredGuid(inSecond));
             Assert.IsNull(GuidLookup.GetGuids(inSecond));
             Assert.IsFalse(GuidUtility.RemoveGuid(inSecond, SharedGuid));
 

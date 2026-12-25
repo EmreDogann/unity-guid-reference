@@ -455,14 +455,26 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Checks whether an orphan has the GUID, but had another type than <paramref name="target" />. This
-        ///     happens when a new component gets the fileID of one that was removed, because the GUID is computed from
-        ///     the fileID.
+        ///     Checks whether a registry lists the GUID for another live object, or for an orphan that had another type
+        ///     than <paramref name="target" />. An orphan can have the target's GUID if the target is a new component
+        ///     that got the fileID of a removed one, because the GUID is computed from the fileID.
         /// </summary>
-        internal static bool IsOrphanOfAnotherType(GuidRegistry registry, GUID guid, Object target)
+        internal static bool IsListedForAnotherObject(GUID guid, Object target)
         {
-            int orphan = FindEntryIndex(registry.entries, guid.ToString(), null);
-            return orphan >= 0 && registry.entries[orphan].cachedTarget != CachedTarget.FormatEntryLine(guid, target);
+            string text = guid.ToString();
+            foreach (GuidRegistry registry in GuidLookup.Registries)
+            {
+                List<GuidRegistry.Entry> entries = registry.entries;
+                for (int i = FindFirstEntryIndex(entries, text); i < entries.Count && entries[i].guid == text; i++)
+                {
+                    if (entries[i].target ? entries[i].target != target : entries[i].cachedTarget != CachedTarget.FormatEntryLine(guid, target))
+                    {
+                        return true;
+                    }
+                }
+            }
+
+            return false;
         }
 
         /// <summary>

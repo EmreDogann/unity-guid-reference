@@ -31,6 +31,9 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         [SerializeField]
         private string cachedName;
+
+        /// <summary>Returns the texts for <see cref="cachedTarget" /> and <see cref="cachedName" />.</summary>
+        internal static Func<GUID, Object, (string CachedTarget, string CachedName)> EditorDescribeTarget;
 #else
         private const string cachedTarget = null;
 #endif
@@ -56,6 +59,18 @@ namespace EmreeDev.UnityGuidReference
         private protected GuidReferenceBase(GUID guid)
         {
             Guid = guid;
+        }
+
+        private protected GuidReferenceBase(Object target)
+        {
+            GUID main = GetMainGuidOrThrow(target);
+            Guid = main;
+#if UNITY_EDITOR
+            if (EditorDescribeTarget != null)
+            {
+                (cachedTarget, cachedName) = EditorDescribeTarget(main, target);
+            }
+#endif
         }
 
         /// <summary>Gets or sets the referenced GUID, which is default when the reference is empty.</summary>
@@ -123,7 +138,7 @@ namespace EmreeDev.UnityGuidReference
             _guid = GUID.TryParse(guid, out GUID parsed) ? parsed : default;
         }
 
-        private protected static GUID GetMainGuidOrThrow(Object target)
+        private static GUID GetMainGuidOrThrow(Object target)
         {
             if (target is null)
             {
@@ -152,7 +167,7 @@ namespace EmreeDev.UnityGuidReference
 
         /// <summary>Creates a reference to <paramref name="target" /> by its main GUID.</summary>
         /// <exception cref="ArgumentException">The target has no GUID.</exception>
-        public GuidReference(GameObject target) : base(GetMainGuidOrThrow(target))
+        public GuidReference(GameObject target) : base(target)
         {
         }
 
@@ -179,7 +194,7 @@ namespace EmreeDev.UnityGuidReference
 
         /// <summary>Creates a reference to <paramref name="target" /> by its main GUID.</summary>
         /// <exception cref="ArgumentException">The target has no GUID.</exception>
-        public GuidReference(T target) : base(GetMainGuidOrThrow(target))
+        public GuidReference(T target) : base(target)
         {
         }
 

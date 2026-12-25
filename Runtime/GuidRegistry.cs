@@ -6,8 +6,9 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference
 {
     /// <summary>
-    ///     Stores the GUIDs of the objects in one scene. Each scene has at most one registry, which is on a hidden root
-    ///     GameObject.
+    ///     Stores the GUIDs of objects in one scene. Each scene has at most one registry, which is on a hidden root
+    ///     GameObject. An object that is only referenced from other files isn't listed in the scene file, but it is
+    ///     added to the registry in Play Mode and in builds.
     /// </summary>
     [AddComponentMenu("")]
     [ExecuteAlways]

@@ -151,7 +151,7 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     In Edit Mode, the Editor creates the GUIDs and saves them with their scene, so code must not register
+        ///     In Edit Mode, the Editor creates the GUIDs and saves them with the references, so code must not register
         ///     its own.
         /// </summary>
         private static void ThrowIfNotPlaying()

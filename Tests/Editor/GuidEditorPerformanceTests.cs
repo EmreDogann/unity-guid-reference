@@ -79,25 +79,34 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
-        ///     This is what happens when an object is assigned in the Inspector, where the GUID and the reference are
-        ///     written in one Undo step.
+        ///     This is what happens when an object is assigned in the Inspector. A reference in the same scene also
+        ///     adds a registry entry.
         /// </summary>
         [Test]
-        public void AssigningAReference_InALargeScene_StaysFast()
+        public void AssigningAReference_InALargeScene_StaysFast([Values] bool inSameScene)
         {
             Scene[] scenes = CreateScenes();
-            var holder = CreateGameObject(scenes[1], "Holder").AddComponent<GuidReferenceHolder>();
+            var holder = CreateGameObject(scenes[inSameScene ? 1 : 0], "Holder").AddComponent<GuidReferenceHolder>();
             var serializedObject = new SerializedObject(holder);
             GameObject target = null;
             int created = 0;
 
-            double time = Perf.Measure($"Assigning an object without a GUID to a reference, {Setup}", 1,
+            double time = Perf.Measure($"Assigning an object in {(inSameScene ? "the same" : "another")} scene, {Setup}", 1,
                 () => target = CreateGameObject(scenes[1], "Target" + created++),
                 () => Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(serializedObject.FindProperty(nameof(GuidReferenceHolder.gameObjectRef)),
                     target, out string reason), reason));
+            Assert.AreEqual(inSameScene, GuidLookup.HasRegisteredGuid(target));
 
-            Assert.IsTrue(GuidUtility.HasRegisteredGuid(target));
+            double inCode = Perf.Measure($"Making a reference to an object in code, {Setup}", 100, () =>
+            {
+                for (int i = 0; i < 100; i++)
+                {
+                    Assert.IsTrue(new GuidReference(target).HasGuid);
+                }
+            });
+
             Assert.Less(time, 100000, "Assigning a reference takes over 100 ms.");
+            Assert.Less(inCode, 500, "Making a reference in code takes over 0.5 ms.");
         }
 
         /// <summary>This code runs for every registry when its scene is opened.</summary>
@@ -153,7 +162,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                     ReferencedObjects.ClearAll();
                     unsaved = CreateReference(Perf.MakeGuid(4, 1), CachedTarget.FormatReferenceLine(Perf.MakeGuid(4, 1), objects[^2]));
                 }, () => Assert.AreSame(objects[^2], unsaved.GameObject));
-                double tables = Perf.Measure($"Grouping the targets, {setup}", 1, ReferencedObjects.ClearTargets,
+                double tables = Perf.Measure($"Grouping the targets, {setup}", 1, ReferencedObjects.ClearSavedTargets,
                     () => GuidManager.ResolveGuid(Perf.MakeGuid(2, 7)));
                 double comparison = Perf.Measure($"Comparing the scenes' targets, {setup}", 1, () => SceneBuildDependencies.UpdateDependencies());
 

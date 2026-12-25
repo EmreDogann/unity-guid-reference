@@ -77,9 +77,14 @@ namespace EmreeDev.UnityGuidReference.Tests
         /// </summary>
         protected const string MergedGuidText = "00000000000000000000000000000abc";
 
+        /// <summary>
+        ///     Lists the target's GUID in its scene's registry, which is also what happens when a reference in the same
+        ///     scene is assigned.
+        /// </summary>
         protected static GUID CreateGuid(Object target)
         {
-            Assert.IsTrue(GuidUtility.TryGetOrCreateGuid(target, out GUID guid, out string reason), reason);
+            Assert.IsTrue(GuidUtility.TryGetOrComputeGuid(target, out GUID guid, out string reason), reason);
+            GuidUtility.AddGuidToRegistry(target, guid);
             return guid;
         }
 
@@ -95,16 +100,14 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
-        ///     Saves a new asset with a reference to the target. The target's registry entry is removed, so that only
-        ///     the asset has the GUID.
+        ///     Saves a new asset with a reference to the target. Only this asset has the target's GUID, because
+        ///     assigning doesn't change the target's scene.
         /// </summary>
         protected static GUID SaveReferenceAsset(string name, Object target)
         {
             var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
             AssetDatabase.CreateAsset(asset, AssetPath(name));
             GUID guid = AssignReference(asset, "reference", target);
-            Assert.IsTrue(SceneObjects.TryGetScene(target, out Scene scene));
-            DestroyRegistry(scene);
             AssetDatabase.SaveAssets();
             return guid;
         }
@@ -145,13 +148,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             Assert.IsNotNull(registry, $"{scene.path} has no registry.");
             return registry.entries.Single(entry => entry.guid == guid.ToString());
-        }
-
-        /// <summary>Destroys the scene's registry, so that only references have the GUIDs of its objects.</summary>
-        internal static void DestroyRegistry(Scene scene)
-        {
-            Object.DestroyImmediate(GuidRegistryUtility.FindRegistry(scene).gameObject);
-            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
         }
 
         protected static GameObject FindRoot(Scene scene, string name)

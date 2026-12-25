@@ -98,7 +98,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidTestFixture.AssignReference(holder, "array.Array.data[0]", plain);
             GuidTestFixture.AssignReference(holder, "array.Array.data[1]", crate.transform.GetChild(0).gameObject);
             GuidTestFixture.AssignReference(holder, "list.Array.data[0]", collider);
-            GuidTestFixture.DestroyRegistry(scene);
         }
 
         internal static void DeleteScenes()

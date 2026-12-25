@@ -139,6 +139,45 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
+        ///     The other object could have been moved there from the first scene, for example, and taken its GUID along.
+        /// </summary>
+        [Test]
+        public void Compute_CollidingWithAnEntryInAnotherScene_UsesNextSalt()
+        {
+            Scene scene = CreateScene();
+            Scene second = CreateScene("Second", true);
+            GameObject go = CreateGameObject(scene);
+            GUID hash = GuidUtility.ComputeDeterministicGuid(go, 0);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), hash, CreateGameObject(second, "Other"));
+
+            Assert.IsTrue(GuidUtility.TryGetOrComputeGuid(go, out GUID guid, out string reason), reason);
+            Assert.AreEqual(GuidUtility.ComputeDeterministicGuid(go, 1), guid);
+            Assert.IsNull(GuidRegistryUtility.FindRegistry(scene), "Computing a GUID changed the scene.");
+        }
+
+        /// <summary>
+        ///     The new component has the fileID of the removed one, so its first GUID is the one that the reference to
+        ///     the removed component still has.
+        /// </summary>
+        [Test]
+        public void Compute_ForAReplacedComponent_UsesNextSalt_IfAReferenceStillHasItsGuid()
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene, "Door");
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            var removed = Undo.AddComponent<BoxCollider>(go);
+            GUID guid = SaveReferenceAsset("A", removed);
+            Undo.DestroyObjectImmediate(removed);
+
+            var added = Undo.AddComponent<SphereCollider>(go);
+            Assert.AreEqual(guid, GuidUtility.ComputeDeterministicGuid(added, 0), "Unity gave the new component another fileID.");
+            GUID addedGuid = SaveReferenceAsset("B", added);
+            Assert.AreEqual(GuidUtility.ComputeDeterministicGuid(added, 1), addedGuid);
+            Assert.AreSame(added, GuidManager.ResolveGuid(addedGuid));
+            Assert.IsNull(GuidManager.ResolveGuid(guid), "The reference to the removed component leads to the new one.");
+        }
+
+        /// <summary>
         ///     With salt 1, the GUID for salt 0 is already used by a live object, so the orphan has the next one.
         /// </summary>
         [Test]
@@ -306,9 +345,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene scene = CreateScene();
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
 
-            Assert.IsFalse(GuidUtility.TryGetOrCreateGuid(registry, out _, out string reason));
+            Assert.IsFalse(GuidUtility.TryGetOrComputeGuid(registry, out _, out string reason));
             Assert.AreEqual(GuidUtility.RegistryMessage, reason);
-            Assert.IsFalse(GuidUtility.TryGetOrCreateGuid(registry.gameObject, out _, out reason));
+            Assert.IsFalse(GuidUtility.TryGetOrComputeGuid(registry.gameObject, out _, out reason));
             Assert.AreEqual(GuidUtility.RegistryMessage, reason);
             Assert.AreEqual(0, registry.entries.Count);
         }
@@ -422,7 +461,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         private static void AssertCreationRefused(Object target, string message, Scene scene)
         {
-            Assert.IsFalse(GuidUtility.TryGetOrCreateGuid(target, out _, out string reason));
+            Assert.IsFalse(GuidUtility.TryGetOrComputeGuid(target, out _, out string reason));
             Assert.AreEqual(message, reason);
             Assert.IsNull(GuidRegistryUtility.FindRegistry(scene), "A refused GUID must write nothing.");
         }

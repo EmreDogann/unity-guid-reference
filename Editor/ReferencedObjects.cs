@@ -23,6 +23,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     internal static class ReferencedObjects
     {
         private const string SessionKey = "GuidReferencedObjects.";
+        private const string UnsavedTargetsKey = SessionKey + "UnsavedTargets";
 
         // These tables have the targets from the index and from TargetsByLine. They are null until they are needed.
         private static Dictionary<GUID, List<CachedTarget>> _targetsByGuid;
@@ -32,9 +33,10 @@ namespace EmreeDev.UnityGuidReference.Editor
         // from TargetsByLine.
         private static bool _hasIndex;
 
-        // These are the targets of references that were read since the tables were last cleared. The index doesn't have
-        // the ones that aren't saved yet.
-        private static readonly Dictionary<string, CachedTarget> TargetsByLine = new Dictionary<string, CachedTarget>();
+        // These are the targets of references that were read or assigned, and whether the index has them too. The other
+        // ones aren't saved yet, so they have to be kept when the index changes and during a script reload.
+        private static readonly Dictionary<string, (CachedTarget Target, bool IsSaved)> TargetsByLine =
+            new Dictionary<string, (CachedTarget, bool)>();
 
         // Each open scene has an entry. The key is the scene's handle, because using the Scene itself as the key
         // allocates memory.
@@ -61,6 +63,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             GuidLookup.EditorResolveReferencedGuid = ResolveReferencedGuid;
             GuidLookup.EditorCollectReferencedGuids = CollectReferencedGuids;
             GuidLookup.EditorHasUntrackedScene = () => CanSearch && TryGetUntrackedScene(out _);
+            GuidReferenceBase.EditorDescribeTarget = GuidReferenceUtility.DescribeTarget;
 
             EditorSceneManager.sceneOpened += (_, _) => OnOpenScenesChanged();
             EditorSceneManager.sceneClosed += _ => OnOpenScenesChanged();
@@ -83,7 +86,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 if (_savedAs)
                 {
-                    ClearAll();
+                    ClearFoundObjects();
                 }
                 else
                 {
@@ -99,11 +102,16 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 if (state is PlayModeStateChange.ExitingEditMode or PlayModeStateChange.EnteredEditMode)
                 {
-                    ClearAll();
+                    ClearFoundObjects();
                 }
             };
 
-            AssemblyReloadEvents.beforeAssemblyReload += SaveFoundObjects;
+            AssemblyReloadEvents.beforeAssemblyReload += () =>
+            {
+                SaveUnsavedTargets();
+                SaveFoundObjects();
+            };
+            LoadUnsavedTargets();
             LoadFoundObjects();
             RequestSearch();
         }
@@ -186,24 +194,41 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Forgets the targets, because the references in a saved file have changed. The objects that were found in
-        ///     the open scenes are still correct.
+        ///     Forgets the targets that saved files have, because the references in one of them have changed. The
+        ///     targets of unsaved references are kept, because nothing may read these references again before their
+        ///     object is moved to another scene.
         /// </summary>
-        internal static void ClearTargets()
+        internal static void ClearSavedTargets()
         {
+            foreach (string line in TargetsByLine.Where(pair => pair.Value.IsSaved).Select(pair => pair.Key).ToArray())
+            {
+                TargetsByLine.Remove(line);
+            }
+
             _targetsByGuid = null;
             _targetsByScene = null;
-            TargetsByLine.Clear();
+            _hasIndex = false;
             GuidLookup.NotifyTargetsChanged();
             RequestSearch();
         }
 
-        internal static void ClearAll()
+        /// <summary>
+        ///     Forgets the objects of the open scenes, because Play Mode has replaced them or because "Save As" has
+        ///     given their scene another asset GUID.
+        /// </summary>
+        private static void ClearFoundObjects()
         {
             _savedAs = false;
             Found.Clear();
             FoundBeforeReload.Clear();
-            ClearTargets();
+            ClearSavedTargets();
+        }
+
+        /// <summary>Forgets everything, which is only used by tests.</summary>
+        internal static void ClearAll()
+        {
+            TargetsByLine.Clear();
+            ClearFoundObjects();
         }
 
         /// <summary>
@@ -213,6 +238,19 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static void RequestSearch()
         {
             DeferredSearch.Request();
+        }
+
+        private static void SaveUnsavedTargets()
+        {
+            SessionState.SetString(UnsavedTargetsKey, string.Join('\n', TargetsByLine.Where(pair => !pair.Value.IsSaved).Select(pair => pair.Key)));
+        }
+
+        private static void LoadUnsavedTargets()
+        {
+            foreach (string line in SessionState.GetString(UnsavedTargetsKey, string.Empty).Split('\n'))
+            {
+                TryParseAndAddTarget(line, out _, out _);
+            }
         }
 
         /// <summary>
@@ -356,18 +394,62 @@ namespace EmreeDev.UnityGuidReference.Editor
             return null;
         }
 
+        /// <summary>
+        ///     Adds the target of a reference that was just assigned. Its object is already known, so the reference
+        ///     resolves without a search, and the object can be followed when it changes.
+        /// </summary>
+        /// <param name="line">The target text that the reference stores.</param>
+        internal static void AddAssignedTarget(string line, Object obj)
+        {
+            // In Play Mode, the object has to be found by a search instead, because that also adds it to the registry.
+            if (!GuidRegistryUtility.IsEditing || !TryParseAndAddTarget(line, out CachedTarget target, out _) ||
+                !SceneObjects.TryGetGuidTarget(obj, out Object guidTarget, out GameObject go))
+            {
+                return;
+            }
+
+            TrackNewScenes();
+            if (TryGetFoundObjects(go.scene, out FoundObjects found))
+            {
+                found.SetFound(target.Key, guidTarget);
+            }
+
+            GuidLookup.NotifyTargetsChanged();
+        }
+
+        /// <summary>
+        ///     Checks whether a reference uses the GUID. This waits for the index if it isn't complete yet.
+        /// </summary>
+        internal static bool IsReferenced(GUID guid)
+        {
+            BuildTargetTables();
+            return _targetsByGuid.ContainsKey(guid);
+        }
+
         /// <summary>Parses the line and adds its target to the tables, if they were already built.</summary>
         /// <param name="isNew">Whether this added a target that the complete tables didn't have.</param>
         private static bool TryParseAndAddTarget(string line, out CachedTarget target, out bool isNew)
         {
             isNew = false;
             target = default;
-            if (string.IsNullOrEmpty(line) || (!TargetsByLine.TryGetValue(line, out target) && !CachedTarget.TryParseReferenceLine(line, out target)))
+            if (string.IsNullOrEmpty(line))
             {
                 return false;
             }
 
-            isNew = TargetsByLine.TryAdd(line, target) && _targetsByGuid != null && AddTargetToTables(target) && _hasIndex;
+            if (TargetsByLine.TryGetValue(line, out (CachedTarget Target, bool) known))
+            {
+                target = known.Target;
+                return true;
+            }
+
+            if (!CachedTarget.TryParseReferenceLine(line, out target))
+            {
+                return false;
+            }
+
+            isNew = _targetsByGuid != null && AddTargetToTables(target) && _hasIndex;
+            TargetsByLine.Add(line, (target, _hasIndex && !isNew));
             return true;
         }
 
@@ -680,18 +762,18 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            IEnumerable<CachedTarget> targets = TargetsByLine.Values;
-            if (withIndex)
-            {
-                targets = GuidReferenceIndex.Current.References.Concat(targets);
-            }
-
+            IEnumerable<CachedTarget> saved = withIndex ? GuidReferenceIndex.Current.References : Enumerable.Empty<CachedTarget>();
             _hasIndex = withIndex;
             _targetsByGuid = new Dictionary<GUID, List<CachedTarget>>();
             _targetsByScene = new Dictionary<GUID, Dictionary<TargetKey, List<CachedTarget>>>();
-            foreach (CachedTarget target in targets)
+            foreach (CachedTarget target in saved)
             {
                 AddTargetToTables(target);
+            }
+
+            foreach ((string line, (CachedTarget target, _)) in TargetsByLine.ToArray())
+            {
+                TargetsByLine[line] = (target, !AddTargetToTables(target) && withIndex);
             }
         }
 

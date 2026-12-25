@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
@@ -45,30 +46,53 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         /// <summary>
         ///     Points the reference at <paramref name="obj" />, or clears it if <paramref name="obj" /> is null. If the
-        ///     object has no GUID yet, one is created in the same Undo step.
+        ///     object is in another scene, that scene isn't changed, so its file can be locked.
         /// </summary>
         internal static bool TryAssignTarget(SerializedProperty property, Object obj, out string reason)
         {
             using (new UndoGroup("Assign GUID Reference"))
             {
+                SerializedObject owner = property.serializedObject;
                 if (!obj)
                 {
                     ClearReference(property);
+                    owner.ApplyModifiedProperties();
                     reason = null;
+                    return true;
                 }
-                else if (GuidUtility.TryGetOrCreateGuid(obj, out GUID guid, out reason))
-                {
-                    WriteReference(property, guid, obj);
-                }
-                else
+
+                if (!GuidUtility.TryGetOrComputeGuid(obj, out GUID guid, out reason))
                 {
                     return false;
                 }
 
-                property.serializedObject.ApplyModifiedProperties();
-            }
+                // When a scene is copied, the copy only loses the references to GUIDs that its registry lists, so a
+                // reference within a scene needs an entry.
+                if (IsInSceneOfAny(obj, owner.targetObjects))
+                {
+                    GuidUtility.AddGuidToRegistry(obj, guid);
+                }
 
-            return true;
+                (string cachedTarget, string cachedName) = DescribeTarget(guid, obj);
+                property.FindPropertyRelative(GuidReferenceBase.GuidField).stringValue = guid.ToString();
+                property.FindPropertyRelative(GuidReferenceBase.CachedTargetField).stringValue = cachedTarget;
+                property.FindPropertyRelative(GuidReferenceBase.CachedNameField).stringValue = cachedName;
+                owner.ApplyModifiedProperties();
+                ReferencedObjects.AddAssignedTarget(cachedTarget, obj);
+                return true;
+            }
+        }
+
+        private static bool IsInSceneOfAny(Object obj, Object[] owners)
+        {
+            return SceneObjects.TryGetScene(obj, out Scene scene) &&
+                   owners.Any(owner => SceneObjects.TryGetScene(owner, out Scene ownerScene) && ownerScene == scene);
+        }
+
+        /// <summary>Returns the two texts that a reference stores in the Editor to describe its target.</summary>
+        internal static (string CachedTarget, string CachedName) DescribeTarget(GUID guid, Object obj)
+        {
+            return (CachedTarget.FormatReferenceLine(guid, obj), EditorGUIUtility.ObjectContent(obj, obj.GetType()).text);
         }
 
         internal static void ClearReference(SerializedProperty property)
@@ -76,14 +100,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             property.FindPropertyRelative(GuidReferenceBase.GuidField).stringValue = string.Empty;
             property.FindPropertyRelative(GuidReferenceBase.CachedTargetField).stringValue = string.Empty;
             property.FindPropertyRelative(GuidReferenceBase.CachedNameField).stringValue = string.Empty;
-        }
-
-        private static void WriteReference(SerializedProperty property, GUID guid, Object obj)
-        {
-            property.FindPropertyRelative(GuidReferenceBase.GuidField).stringValue = guid.ToString();
-            property.FindPropertyRelative(GuidReferenceBase.CachedTargetField).stringValue = CachedTarget.FormatReferenceLine(guid, obj);
-            property.FindPropertyRelative(GuidReferenceBase.CachedNameField).stringValue =
-                EditorGUIUtility.ObjectContent(obj, obj.GetType()).text;
         }
 
         /// <summary>

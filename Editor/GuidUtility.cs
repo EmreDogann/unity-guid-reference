@@ -97,13 +97,13 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Finds the object's main GUID, or adds a deterministic one to its scene's registry if it has none. If the
-        ///     registry has an orphan with that GUID and the same type, the object takes it over.
+        ///     Finds the object's main GUID, or computes a deterministic one if it has none. This never changes the
+        ///     object's scene, because a reference also stores its target and can find it without a registry entry.
         /// </summary>
-        internal static bool TryGetOrCreateGuid(Object obj, out GUID guid, out string reason)
+        internal static bool TryGetOrComputeGuid(Object obj, out GUID guid, out string reason)
         {
             guid = default;
-            if (!CanEverHaveGuid(obj, out Object target, out GameObject go, out reason))
+            if (!CanEverHaveGuid(obj, out Object target, out _, out reason))
             {
                 return false;
             }
@@ -112,16 +112,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             // playing.
             if (TryGetMainGuid(target, out guid))
             {
-                // The GUID may only be known from saved references so far. It is also added to the registry, because a
-                // reference that is created in code doesn't store its target and needs the entry to resolve.
-                if (CanCreateGuid(target, out _))
-                {
-                    using (new UndoGroup("Create GUID"))
-                    {
-                        GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(go.scene), guid, target);
-                    }
-                }
-
                 return true;
             }
 
@@ -130,21 +120,31 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
-            using (new UndoGroup("Create GUID"))
+            uint salt = 0;
+            do
             {
-                // The salt is increased until the GUID is valid, and isn't used by a live object or by an orphan of
-                // another type.
-                GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(go.scene);
-                uint salt = 0;
-                do
-                {
-                    guid = ComputeDeterministicGuid(target, salt++);
-                } while (guid == default || GuidRegistryUtility.IsOrphanOfAnotherType(registry, guid, target) ||
-                         GuidRegistryUtility.AddEntry(registry, guid, target) is not
-                             (GuidRegistryUtility.AddEntryResult.Added or GuidRegistryUtility.AddEntryResult.TookOrphan));
-            }
+                guid = ComputeDeterministicGuid(target, salt++);
+            } while (guid == default || GuidRegistryUtility.IsListedForAnotherObject(guid, target) || ReferencedObjects.IsReferenced(guid));
 
             return true;
+        }
+
+        /// <summary>
+        ///     Lists the GUID for the object in its scene's registry. If the registry has an orphan with that GUID, the
+        ///     object takes it over. This does nothing if no GUID can be created for the object right now, for example
+        ///     while playing.
+        /// </summary>
+        internal static void AddGuidToRegistry(Object obj, GUID guid)
+        {
+            if (!CanCreateGuid(obj, out Object target, out GameObject go, out _))
+            {
+                return;
+            }
+
+            using (new UndoGroup("Create GUID"))
+            {
+                GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(go.scene), guid, target);
+            }
         }
 
         internal static bool TryGetMainGuid(Object obj, out GUID guid)
@@ -159,11 +159,6 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static List<GUID> GetGuids(Object obj)
         {
             return GuidLookup.GetGuids(obj) ?? new List<GUID>();
-        }
-
-        internal static bool HasRegisteredGuid(Object obj)
-        {
-            return GuidLookup.HasRegisteredGuid(obj);
         }
 
         /// <summary>

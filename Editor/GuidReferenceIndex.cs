@@ -70,7 +70,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             if (_current == null || _current._isFromCache)
             {
                 BuildAndSaveCurrent();
-                ReferencedObjects.ClearTargets();
+                ReferencedObjects.ClearSavedTargets();
             }
         }
 
@@ -293,7 +293,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 else if (_current.UpdateFiles(changed, removed))
                 {
                     _current.SaveCache(CachePath);
-                    ReferencedObjects.ClearTargets();
+                    ReferencedObjects.ClearSavedTargets();
                     SceneBuildDependencies.RequestDependencyUpdate();
                 }
             }

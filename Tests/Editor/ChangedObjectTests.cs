@@ -96,7 +96,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             _holder.array = new[] { new GuidReference() };
             GUID[] guids = Targets.Zip(new[] { "gameObjectRef", "colliderRef", "array.Array.data[0]" },
                 (target, path) => AssignReference(_holder, path, target)).ToArray();
-            DestroyRegistry(_targets);
             Reopen();
             Assert.IsNull(GuidRegistryUtility.FindRegistry(_targets));
             return guids;
@@ -284,6 +283,44 @@ namespace EmreeDev.UnityGuidReference.Tests
             Apply(Change.MoveObject, InteractionMode.UserAction);
             yield return null;
             Assert.AreEqual(_crate, GetEntry(_other, guid).target);
+        }
+
+        public enum Interruption
+        {
+            None,
+            SaveAnotherReference,
+            SaveOwnerAs
+        }
+
+        /// <summary>
+        ///     Nothing reads the reference again after it is assigned, so its target has to be remembered until the
+        ///     reference is saved.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator TargetOfAnUnsavedReference_IsFollowed([Values] Interruption interruption)
+        {
+            CreateReferencedCrate(Change.MoveObject);
+            GameObject target = CreateGameObject(_targets, "Target");
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            yield return WaitForSearch();
+
+            var holder = CreateGameObject(_other, "Holder").AddComponent<GuidReferenceHolder>();
+            GUID guid = AssignReference(holder, "gameObjectRef", target);
+            switch (interruption)
+            {
+                case Interruption.SaveAnotherReference:
+                    SaveReferenceAsset("A", _crate);
+                    break;
+                case Interruption.SaveOwnerAs:
+                    SaveSceneAs(_owner, "Copy");
+                    break;
+            }
+
+            yield return WaitForSearch();
+            MoveToScene(target, _owner);
+            yield return null;
+            Assert.AreEqual(target, GetEntry(_owner, guid).target);
+            Assert.AreSame(target, holder.gameObjectRef.GameObject);
         }
 
         [UnityTest]

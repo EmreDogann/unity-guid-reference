@@ -32,13 +32,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
         }
 
-        /// <summary>
-        ///     Assigns the target and removes its registry entry, so that only the reference has its GUID.
-        /// </summary>
-        private GUID AssignWithoutEntry(string path, Object target)
+        private GUID AssignAndSave(string path, Object target)
         {
             GUID guid = AssignReference(_holder, path, target);
-            DestroyRegistry(_targets);
             Assert.IsTrue(EditorSceneManager.SaveScene(_owner));
             return guid;
         }
@@ -53,6 +49,32 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
+        public void AssignedReference_Resolves_WithoutASearch()
+        {
+            int searches = ReferencedObjects.SceneSearchCount;
+            GUID guid = AssignReference(_holder, "gameObjectRef", _cube);
+
+            Assert.AreSame(_cube, GuidManager.ResolveGuid(guid));
+            Assert.AreSame(_cube, _holder.gameObjectRef.GameObject);
+            Assert.IsTrue(GuidManager.TryGetGuid(_cube, out GUID found));
+            Assert.AreEqual(guid, found);
+            Assert.AreEqual(searches, ReferencedObjects.SceneSearchCount);
+        }
+
+        /// <summary>
+        ///     The first reference has no stored target, so it can only resolve once another reference names the GUID.
+        /// </summary>
+        [Test]
+        public void UnresolvedReference_Resolves_OnceItsObjectIsAssignedElsewhere()
+        {
+            _holder.array = new[] { new GuidReference(GuidUtility.ComputeDeterministicGuid(_cube, 0)) };
+            Assert.IsNull(_holder.array[0].GameObject);
+
+            AssignReference(_holder, "gameObjectRef", _cube);
+            Assert.AreSame(_cube, _holder.array[0].GameObject);
+        }
+
+        [Test]
         public void SavedReferences_Resolve_AfterReopening()
         {
             var crate = new GameObject("Crate");
@@ -63,7 +85,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             _holder.array = new[] { new GuidReference() };
             GUID cubeGuid = AssignReference(_holder, "gameObjectRef", _cube);
             GUID colliderGuid = AssignReference(_holder, "colliderRef", _cube.GetComponent<BoxCollider>());
-            GUID lidGuid = AssignWithoutEntry("array.Array.data[0]", FindRoot(_targets, "Crate").transform.GetChild(0).gameObject);
+            GUID lidGuid = AssignAndSave("array.Array.data[0]", FindRoot(_targets, "Crate").transform.GetChild(0).gameObject);
             ReopenScenes();
 
             GameObject lid = FindRoot(_targets, "Crate").transform.GetChild(0).gameObject;
@@ -84,7 +106,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [Test]
         public void FirstLookupByObject_FindsItsGuid_WithoutASceneSearch()
         {
-            GUID guid = AssignWithoutEntry("gameObjectRef", _cube);
+            GUID guid = AssignAndSave("gameObjectRef", _cube);
             ReopenScenes();
             int searches = ReferencedObjects.SceneSearchCount;
 
@@ -104,7 +126,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             _holder.array = new[] { new GuidReference() };
             GUID colliderGuid = AssignReference(_holder, "colliderRef", _cube.GetComponent<BoxCollider>());
             GUID cubeGuid = AssignReference(_holder, "array.Array.data[0]", _cube);
-            AssignWithoutEntry("gameObjectRef", _cube);
+            AssignAndSave("gameObjectRef", _cube);
             GuidReferenceIndex.StartBackgroundScan(0);
             ReopenScenes();
             ReferencedObjects.ClearAll();
@@ -155,7 +177,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [Test]
         public void MissesThatNoOpenSceneCanSolve_SearchNoScene()
         {
-            GUID guid = AssignWithoutEntry("gameObjectRef", _cube);
+            GUID guid = AssignAndSave("gameObjectRef", _cube);
             ReferencedObjects.ClearAll();
             int searches = ReferencedObjects.SceneSearchCount;
             Assert.IsNull(GuidManager.ResolveGuid(ParseGuid(MergedGuidText)), "Nothing names this GUID.");
@@ -170,18 +192,17 @@ namespace EmreeDev.UnityGuidReference.Tests
         [Test]
         public void ObjectsFoundBefore_NeedNoNewSearch_AfterASavedFileChanges()
         {
-            GUID guid = AssignWithoutEntry("gameObjectRef", _cube);
+            GUID guid = AssignAndSave("gameObjectRef", _cube);
             Assert.AreSame(_cube, GuidManager.ResolveGuid(guid));
             int searches = ReferencedObjects.SceneSearchCount;
 
             var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
             AssetDatabase.CreateAsset(asset, $"{TempFolder}/A.asset");
             AssignReference(asset, "reference", _cube);
-            DestroyRegistry(_targets);
             AssetDatabase.SaveAssets();
             Assert.AreSame(_cube, asset.reference.GameObject);
 
-            ReferencedObjects.ClearTargets();
+            ReferencedObjects.ClearSavedTargets();
             Assert.AreSame(_cube, GuidManager.ResolveGuid(guid));
             Assert.AreEqual(searches, ReferencedObjects.SceneSearchCount);
         }
@@ -194,8 +215,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(EditorSceneManager.SaveScene(other));
             _holder.array = new[] { new GuidReference() };
             AssignReference(_holder, "array.Array.data[0]", inOther);
-            DestroyRegistry(other);
-            AssignWithoutEntry("gameObjectRef", _cube);
+            AssignAndSave("gameObjectRef", _cube);
 
             Undo.DestroyObjectImmediate(_cube);
             Undo.DestroyObjectImmediate(inOther);
@@ -247,7 +267,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
             _holder.array = new[] { new GuidReference() };
-            GUID guid = AssignWithoutEntry(target is Collider ? "colliderRef" : "array.Array.data[0]", target);
+            GUID guid = AssignAndSave(target is Collider ? "colliderRef" : "array.Array.data[0]", target);
             Object Read() => target is Collider ? _holder.colliderRef.Component : _holder.array[0].GameObject;
 
             Assert.AreEqual(target, Read());
@@ -345,7 +365,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void EveryUnresolvedReference_LooksAgain_OnceASceneIsNew()
         {
             _holder.array = new[] { new GuidReference(ParseGuid(MergedGuidText)) };
-            AssignWithoutEntry("gameObjectRef", _cube);
+            AssignAndSave("gameObjectRef", _cube);
             string path = _targets.path;
             CloseScene(_targets);
             Assert.IsNull(_holder.array[0].GameObject);
@@ -368,8 +388,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             var script = _cube.AddComponent<NestedReferenceHolder>();
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
             GUID cubeGuid = AssignReference(_holder, "gameObjectRef", _cube);
-            GUID scriptGuid = CreateGuid(script);
-            DestroyRegistry(_targets);
+            GUID scriptGuid = GuidUtility.ComputeDeterministicGuid(script, 0);
             Assert.AreSame(script, GuidLookup.ResolveAs(scriptGuid, typeof(Object), cachedTarget: CachedTarget.FormatReferenceLine(scriptGuid, script)));
             Assert.AreSame(script, GuidManager.ResolveGuid(scriptGuid));
             Assert.AreSame(_cube, _holder.gameObjectRef.GameObject);
@@ -395,7 +414,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             new GameObject("Lid").transform.SetParent(crate.transform);
             GameObject instance = InstantiatePrefab(CreatePrefabAsset(crate, "Crate"), _targets);
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
-            AssignWithoutEntry("gameObjectRef", instance.transform.GetChild(0).gameObject);
+            AssignAndSave("gameObjectRef", instance.transform.GetChild(0).gameObject);
             Assert.IsNotNull(_holder.gameObjectRef.GameObject);
 
             Undo.DestroyObjectImmediate(instance.transform.GetChild(0).gameObject);
@@ -410,7 +429,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [Test]
         public void ClosingTheScene_Unregisters_AndReopeningItResolvesAgain()
         {
-            GUID guid = AssignWithoutEntry("gameObjectRef", _cube);
+            GUID guid = AssignAndSave("gameObjectRef", _cube);
             string path = _targets.path;
             int unregistered = 0;
             Assert.AreSame(_cube, GuidManager.ResolveGuid(guid, () => unregistered++));
@@ -427,7 +446,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [Test]
         public void SaveAs_LeavesTheGuidWithTheOriginal()
         {
-            GUID guid = AssignWithoutEntry("gameObjectRef", _cube);
+            GUID guid = AssignAndSave("gameObjectRef", _cube);
             string original = _targets.path;
             Assert.AreSame(_cube, GuidManager.ResolveGuid(guid));
 
@@ -455,7 +474,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void ComponentOfAnotherType_WithTheSameFileId_DoesntResolve()
         {
             var collider = Undo.AddComponent<BoxCollider>(_cube);
-            GUID guid = AssignWithoutEntry("colliderRef", collider);
+            GUID guid = AssignAndSave("colliderRef", collider);
             ulong fileId = GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(collider));
 
             Object.DestroyImmediate(collider);
@@ -481,7 +500,6 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void ReferenceThatNoFileHas_ResolvesByItsStoredTarget()
         {
             GUID guid = AssignReference(_holder, "gameObjectRef", _cube);
-            DestroyRegistry(_targets);
             ReferencedObjects.ClearAll();
             Assert.IsFalse(GuidManager.IsRegistered(guid));
 
@@ -493,7 +511,6 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void StoredTargetAddedLater_Resolves()
         {
             AssignReference(_holder, "gameObjectRef", _cube);
-            DestroyRegistry(_targets);
             ReferencedObjects.ClearAll();
             SerializedProperty line = new SerializedObject(_holder).FindProperty("gameObjectRef." + GuidReferenceBase.CachedTargetField);
             string stored = line.stringValue;
@@ -509,7 +526,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator SavingOrDeletingAnotherObject_DoesntSearchAgain()
         {
-            GUID guid = AssignWithoutEntry("gameObjectRef", _cube);
+            GUID guid = AssignAndSave("gameObjectRef", _cube);
             GameObject other = CreateGameObject(_targets, "Other");
             yield return null;
             Assert.AreSame(_cube, GuidManager.ResolveGuid(guid));
@@ -523,12 +540,13 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void AssigningAgain_AddsTheSameGuidToTheRegistry()
+        public void AssigningInTheTargetsScene_AddsTheSameGuidToTheRegistry()
         {
-            GUID guid = AssignWithoutEntry("gameObjectRef", _cube);
+            GUID guid = AssignAndSave("gameObjectRef", _cube);
             Assert.IsNull(GuidRegistryUtility.FindRegistry(_targets));
 
-            Assert.AreEqual(guid, AssignReference(_holder, "gameObjectRef", _cube));
+            var inSameScene = CreateGameObject(_targets, "Holder").AddComponent<GuidReferenceHolder>();
+            Assert.AreEqual(guid, AssignReference(inSameScene, "gameObjectRef", _cube));
             Assert.AreEqual(_cube, GetEntry(_targets, guid).target);
         }
     }

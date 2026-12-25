@@ -105,23 +105,52 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void Assign_ObjectWithoutGuid_CreatesIt_InOneUndoStep()
+        public void Assign_ObjectWithoutGuid_ComputesIt_InOneUndoStep([Values] bool inSameScene)
         {
+            BoxCollider target = inSameScene ? _holder.gameObject.AddComponent<BoxCollider>() : _collider;
             SerializedProperty property = FindHolderProperty(nameof(GuidReferenceHolder.colliderRef));
+            Undo.IncrementCurrentGroup();
 
-            Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(property, _collider, out string reason), reason);
-            Assert.IsTrue(GuidUtility.TryGetMainGuid(_collider, out GUID guid));
+            Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(property, target, out string reason), reason);
+            Assert.IsTrue(GuidUtility.TryGetMainGuid(target, out GUID guid));
             Assert.AreEqual(guid, _holder.colliderRef.Guid);
-            Assert.AreSame(_collider, _holder.colliderRef.Component);
-            Assert.IsTrue(_owner.isDirty && _targets.isDirty, "Both scenes need saving.");
+            Assert.AreSame(target, _holder.colliderRef.Component);
+            Assert.AreEqual(inSameScene, GuidLookup.HasRegisteredGuid(target), "Only a reference in the same scene needs an entry.");
 
             Undo.PerformUndo();
             Assert.IsFalse(_holder.colliderRef.HasGuid, "One undo leaves the reference set.");
-            Assert.IsFalse(GuidUtility.HasRegisteredGuid(_collider), "One undo leaves the GUID.");
+            Assert.IsFalse(GuidLookup.HasRegisteredGuid(target), "One undo leaves the entry.");
 
             Undo.PerformRedo();
             Assert.AreEqual(guid, _holder.colliderRef.Guid);
-            Assert.AreSame(_collider, _holder.colliderRef.Component);
+            Assert.AreSame(target, _holder.colliderRef.Component);
+        }
+
+        /// <summary>
+        ///     Once the assigned references are gone, the ones that were made in code can only be found by the target
+        ///     that they store.
+        /// </summary>
+        [Test]
+        public void ReferenceMadeInCode_StoresItsTarget()
+        {
+            GUID cubeGuid = AssignReference(_holder, "gameObjectRef", _cube);
+            GUID colliderGuid = AssignReference(_holder, "colliderRef", _collider);
+            _holder.array = new[] { new GuidReference(_cube) };
+            _holder.list = new List<GuidReference<BoxCollider>> { new GuidReference<BoxCollider>(_collider) };
+            foreach ((string assigned, string made) in new[] { ("gameObjectRef", "array.Array.data[0]"), ("colliderRef", "list.Array.data[0]") })
+            {
+                SerializedProperty expected = FindHolderProperty(assigned);
+                SerializedProperty actual = FindHolderProperty(made);
+                Assert.AreEqual(GuidReferenceUtility.GetCachedTarget(expected), GuidReferenceUtility.GetCachedTarget(actual));
+                Assert.AreEqual(GuidReferenceUtility.GetCachedName(expected), GuidReferenceUtility.GetCachedName(actual));
+            }
+
+            AssignReference(_holder, "gameObjectRef", null);
+            AssignReference(_holder, "colliderRef", null);
+            Assert.IsTrue(EditorSceneManager.SaveScene(_owner));
+            ReferencedObjects.ClearAll();
+            Assert.AreSame(_cube, GuidManager.ResolveGuid(cubeGuid));
+            Assert.AreSame(_collider, GuidManager.ResolveGuid(colliderGuid));
         }
 
         [Test]
@@ -182,23 +211,24 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [UnityTest]
-        public IEnumerator Field_CreatesTheGuid_AndShowsAnUnloadedTarget()
+        public IEnumerator Field_ShowsARefusal_AndAnUnloadedTarget()
         {
+            GameObject prefab = CreatePrefabAsset(new GameObject("Prefab"), "Prefab");
             List<GuidReferenceField> fields = null;
             yield return ShowInspector(found => fields = found);
             try
             {
                 GuidReferenceField field = fields.Single(f => f.Path == "gameObjectRef");
+                field.SetValueAndAssign(prefab);
+                Assert.IsFalse(_holder.gameObjectRef.HasGuid);
+                Assert.IsNull(field.Field.value);
+                Assert.AreEqual(GuidUtility.AssetMessage, field.ErrorMessage);
+
                 field.SetValueAndAssign(_cube);
                 Assert.IsTrue(_holder.gameObjectRef.HasGuid);
                 Assert.AreSame(_cube, field.Field.value);
-                StringAssert.Contains("in scene 'Targets'. Save that scene too.", field.Message);
+                Assert.IsNull(field.ErrorMessage);
 
-                // Assigning an object that already has a GUID changes no other scene, so no message is needed.
-                field.SetValueAndAssign(_cube);
-                Assert.IsNull(field.Message);
-
-                EditorSceneManager.SaveScene(_targets);
                 CloseScene(_targets);
                 yield return null;
                 yield return null;
@@ -286,14 +316,14 @@ namespace EmreeDev.UnityGuidReference.Tests
                 ShowPicker(field.Field);
                 field.Field.value = _cube;
                 field.Field.value = other;
-                Assert.IsFalse(GuidUtility.HasRegisteredGuid(_cube) || GuidUtility.HasRegisteredGuid(other), "Browsing the picker created a GUID.");
+                Assert.IsFalse(GuidUtility.TryGetMainGuid(_cube, out _) || GuidUtility.TryGetMainGuid(other, out _), "Browsing the picker assigned an object.");
                 Assert.IsFalse(_holder.gameObjectRef.HasGuid);
 
                 ClosePicker();
                 yield return WaitUntilOrTimeout(() => _holder.gameObjectRef.HasGuid);
                 Assert.IsTrue(GuidUtility.TryGetMainGuid(other, out GUID guid));
                 Assert.AreEqual(guid, _holder.gameObjectRef.Guid);
-                Assert.IsFalse(GuidUtility.HasRegisteredGuid(_cube));
+                Assert.IsFalse(GuidUtility.TryGetMainGuid(_cube, out _));
 
                 // Canceling the picker restores the old value, so nothing should change.
                 ShowPicker(field.Field);
@@ -302,7 +332,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 ClosePicker();
                 yield return WaitUntilOrTimeout(() => false, 0.3);
                 Assert.AreEqual(guid, _holder.gameObjectRef.Guid);
-                Assert.IsFalse(GuidUtility.HasRegisteredGuid(_cube));
+                Assert.IsFalse(GuidUtility.TryGetMainGuid(_cube, out _));
             }
             finally
             {

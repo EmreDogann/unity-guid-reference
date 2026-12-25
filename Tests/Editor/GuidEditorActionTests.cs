@@ -67,24 +67,47 @@ namespace EmreeDev.UnityGuidReference.Tests
             };
         }
 
+        /// <summary>
+        ///     The target's file is read-only here, because some version control systems keep files like that until they
+        ///     are checked out.
+        /// </summary>
         [Test]
-        public void AssignAcrossTwoScenes_DirtiesBoth_AndOneUndoCleansBoth()
+        public void AssignAcrossTwoScenes_ChangesOnlyTheReferencingScene()
         {
             Scene owner = CreateScene("Owner");
             var holder = CreateGameObject(owner, "Holder").AddComponent<GuidReferenceHolder>();
             Scene targets = CreateScene("Targets", true);
             GameObject cube = CreateGameObject(targets, "Cube");
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            string ownerPath = owner.path;
+            string path = targets.path;
+            byte[] file = File.ReadAllBytes(path);
+            File.SetAttributes(path, FileAttributes.ReadOnly);
+            try
+            {
+                Undo.IncrementCurrentGroup();
+                GUID guid = AssignReference(holder, nameof(GuidReferenceHolder.gameObjectRef), cube);
+                Assert.IsTrue(owner.isDirty, "The referencing scene isn't dirty.");
+                Assert.IsFalse(targets.isDirty, "The target's scene is dirty.");
+                Assert.IsNull(GuidRegistryUtility.FindRegistry(targets));
 
-            Undo.IncrementCurrentGroup();
-            SerializedProperty property = new SerializedObject(holder).FindProperty(nameof(GuidReferenceHolder.gameObjectRef));
-            Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(property, cube, out string reason), reason);
-            Assert.IsTrue(owner.isDirty, "The referencing scene isn't dirty.");
-            Assert.IsTrue(targets.isDirty, "The target's scene isn't dirty.");
+                Undo.PerformUndo();
+                Assert.IsFalse(owner.isDirty, "Undo left the referencing scene dirty.");
+                Undo.PerformRedo();
+                Assert.IsFalse(targets.isDirty, "Undo or redo changed the target's scene.");
 
-            Undo.PerformUndo();
-            Assert.IsFalse(owner.isDirty, "Undo left the referencing scene dirty.");
-            Assert.IsFalse(targets.isDirty, "Undo left the target's scene dirty.");
+                Assert.IsTrue(EditorSceneManager.SaveScene(owner));
+                owner = EditorSceneManager.OpenScene(ownerPath, OpenSceneMode.Single);
+                targets = OpenAdditive(path);
+                holder = FindRoot(owner, "Holder").GetComponent<GuidReferenceHolder>();
+                Assert.AreSame(FindRoot(targets, "Cube"), holder.gameObjectRef.GameObject);
+                Assert.AreEqual(guid, holder.gameObjectRef.Guid);
+                CollectionAssert.AreEqual(file, File.ReadAllBytes(path));
+            }
+            finally
+            {
+                File.SetAttributes(path, FileAttributes.Normal);
+            }
         }
 
         [UnityTest]

@@ -62,7 +62,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             Field.AddManipulator(new ContextualMenuManipulator(BuildContextMenu));
             Add(Field);
 
-            _help = new HelpBox { style = { display = DisplayStyle.None } };
+            _help = new HelpBox { messageType = HelpBoxMessageType.Error, style = { display = DisplayStyle.None } };
             Add(_help);
 
             this.TrackPropertyValue(property, _ => QueueDisplayRefresh());
@@ -80,8 +80,11 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         internal Type TargetType { get; }
 
-        /// <summary>Gets the message that is shown under the field, or null if there is none.</summary>
-        internal string Message => _help.style.display == DisplayStyle.None ? null : _help.text;
+        /// <summary>
+        ///     Gets the reason why the last object couldn't be assigned, which is shown under the field, or null if there
+        ///     is none.
+        /// </summary>
+        internal string ErrorMessage => _help.style.display == DisplayStyle.None ? null : _help.text;
 
         /// <summary>
         ///     Assigns <paramref name="obj" /> as if it was dragged onto the field, even if the field already shows it.
@@ -137,35 +140,20 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private void AssignToProperty(Object obj)
         {
-            HideMessage();
+            _help.style.display = DisplayStyle.None;
             SerializedProperty property = FindProperty();
             if (property == null)
             {
                 return;
             }
 
-            bool hadGuid = !obj || GuidUtility.HasRegisteredGuid(obj);
             if (!GuidReferenceUtility.TryAssignTarget(property, obj, out string reason))
             {
-                ShowMessage(reason, HelpBoxMessageType.Error);
-            }
-            else if (!hadGuid && SceneObjects.TryGetScene(obj, out Scene scene) && scene != GetOwnerScene())
-            {
-                // Without this message, it is easy to save only the scene with the reference and lose the GUID that was
-                // added to the other scene.
-                ShowMessage($"'{obj.name}' got a GUID in scene '{scene.name}'. Save that scene too.", HelpBoxMessageType.Info);
+                _help.text = reason;
+                _help.style.display = DisplayStyle.Flex;
             }
 
             RefreshDisplay();
-        }
-
-        /// <summary>
-        ///     Returns the scene of the object that has the reference, or an invalid scene if the reference is in an
-        ///     asset.
-        /// </summary>
-        private Scene GetOwnerScene()
-        {
-            return _serializedObject.targetObject is Component component ? component.gameObject.scene : default;
         }
 
         private void QueueDisplayRefresh()
@@ -235,18 +223,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             Field.tooltip = sceneLoaded
                 ? $"GUID {guid} doesn't resolve: its object was deleted or lost its GUID."
                 : $"GUID {guid}. Open {sceneName ?? "its scene"} to resolve it.";
-        }
-
-        private void ShowMessage(string text, HelpBoxMessageType type)
-        {
-            _help.text = text;
-            _help.messageType = type;
-            _help.style.display = DisplayStyle.Flex;
-        }
-
-        private void HideMessage()
-        {
-            _help.style.display = DisplayStyle.None;
         }
 
         private void BuildContextMenu(ContextualMenuPopulateEvent evt)

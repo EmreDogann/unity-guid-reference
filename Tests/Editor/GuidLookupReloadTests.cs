@@ -254,9 +254,9 @@ namespace EmreeDev.UnityGuidReference.Tests
                     GuidRegistry registry = GuidRegistryUtility.FindRegistry(cube.scene);
                     string before = EditorJsonUtility.ToJson(registry);
 
-                    Assert.IsFalse(GuidUtility.TryGetOrCreateGuid(collider, out _, out string reason));
+                    Assert.IsFalse(GuidUtility.TryGetOrComputeGuid(collider, out _, out string reason));
                     Assert.AreEqual(GuidUtility.PlayModeMessage, reason);
-                    Assert.IsTrue(GuidUtility.TryGetOrCreateGuid(cube, out GUID existing, out reason), reason);
+                    Assert.IsTrue(GuidUtility.TryGetOrComputeGuid(cube, out GUID existing, out reason), reason);
                     Assert.AreEqual(guid, existing);
 
                     var holder = new GameObject("Holder").AddComponent<GuidReferenceHolder>();
@@ -577,16 +577,18 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(serializedObject.FindProperty("reference"), target, out string reason), reason);
             }
 
-            GuidTestFixture.DestroyRegistry(scene);
+            // The references are in the same scene as their targets, so assigning them has added entries.
+            Object.DestroyImmediate(GuidRegistryUtility.FindRegistry(scene).gameObject);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
             return asker.reference;
         }
 
         /// <summary>
-        ///     Objects that were found before a script reload are still known afterwards. A deleted object is searched
-        ///     for once, and an undo can still bring it back.
+        ///     Objects that were found before a script reload are still known afterwards. Only a deleted object is
+        ///     searched for once, and an undo can still bring it back.
         /// </summary>
         [UnityTest]
-        public IEnumerator FoundObjects_ResolveAfterADomainReload_WithoutANewSearch()
+        public IEnumerator FoundObjects_ResolveAfterADomainReload_WithoutANewSearch([Values] bool deleteOne)
         {
             if (GetSavedState("stage") == "")
             {
@@ -613,7 +615,11 @@ namespace EmreeDev.UnityGuidReference.Tests
                 SessionState.SetString(Key + "created", line);
                 Assert.AreSame(script, GuidLookup.ResolveAs(PlayGuid, typeof(AwakeReference), cachedTarget: line));
                 Assert.IsTrue(saved.GameObject && holder.colliderRef.Component && holder.array[0].GameObject);
-                Undo.DestroyObjectImmediate(deleted);
+                if (deleteOne)
+                {
+                    Undo.DestroyObjectImmediate(deleted);
+                }
+
                 SessionState.SetString(Key + "stage", "found");
                 EditorUtility.RequestScriptReload();
                 yield return new WaitForDomainReload();
@@ -626,11 +632,14 @@ namespace EmreeDev.UnityGuidReference.Tests
             Object[] found = { asker.reference.GameObject, unsaved.colliderRef.Component, foundScript };
             Object[] expected = { FindRootOrNull(reloaded, "Cube"), FindRootOrNull(reloaded, "Singleton").GetComponent<BoxCollider>(), asker };
             bool allFound = found.SequenceEqual(expected);
-            int searches = ReferencedObjects.SceneSearchCount;
             bool missing = !unsaved.array[0].GameObject;
-            int searchesForMissing = ReferencedObjects.SceneSearchCount;
+            int searches = ReferencedObjects.SceneSearchCount;
 
-            Undo.PerformUndo();
+            if (deleteOne)
+            {
+                Undo.PerformUndo();
+            }
+
             yield return null;
             yield return null;
             bool restored = unsaved.array[0].GameObject;
@@ -638,11 +647,71 @@ namespace EmreeDev.UnityGuidReference.Tests
             CleanUp();
 
             Assert.IsTrue(allFound);
-            Assert.AreEqual(0, searches);
-            Assert.IsTrue(missing);
-            Assert.AreEqual(1, searchesForMissing);
+            Assert.AreEqual(deleteOne, missing);
+            Assert.AreEqual(deleteOne ? 1 : 0, searches);
             Assert.IsTrue(restored);
-            Assert.AreEqual(1, searchesAfterUndo);
+            Assert.AreEqual(searches, searchesAfterUndo);
+        }
+
+        /// <summary>
+        ///     Nothing reads the unsaved reference after the reload or in Play Mode, so its target has to be remembered
+        ///     until the object is moved.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator TargetOfAnUnsavedReference_IsFollowed_Afterwards([Values] bool playMode)
+        {
+            // An earlier run may have failed in Play Mode and left its state behind.
+            if (!EditorApplication.isPlayingOrWillChangePlaymode && GetSavedState("stage") == "unsaved")
+            {
+                CleanUp();
+            }
+
+            if (GetSavedState("stage") == "")
+            {
+                SetUpScene();
+                var target = new GameObject("Target");
+                Assert.IsTrue(EditorSceneManager.SaveScene(SceneManager.GetActiveScene()));
+                Scene owner = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+                var holder = new GameObject("Holder").AddComponent<GuidReferenceHolder>();
+                SceneManager.MoveGameObjectToScene(holder.gameObject, owner);
+                Assert.IsTrue(EditorSceneManager.SaveScene(owner, CopyPath));
+                SessionState.SetString(Key + "guid", GuidTestFixture.AssignReference(holder, "gameObjectRef", target).ToString());
+                if (playMode)
+                {
+                    SetPlayModeOptions(EnterPlayModeOptions.None);
+                    SessionState.SetString(Key + "stage", "unsaved");
+                    yield return new EnterPlayMode();
+                }
+                else
+                {
+                    SessionState.SetString(Key + "stage", "reloaded");
+                    EditorUtility.RequestScriptReload();
+                    yield return new WaitForDomainReload();
+                }
+            }
+
+            if (EditorApplication.isPlaying)
+            {
+                yield return null;
+                SessionState.SetString(Key + "stage", "reloaded");
+                yield return new ExitPlayMode();
+            }
+
+            // The open scenes are searched on the first update.
+            yield return null;
+            yield return null;
+            Scene destination = SceneManager.GetSceneByPath(CopyPath);
+            GameObject moved = FindRootOrNull(SceneManager.GetSceneByPath(ScenePath), "Target");
+            Undo.MoveGameObjectToScene(moved, destination, "Move");
+            yield return null;
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(destination);
+            string[] entries = registry ? registry.entries.Select(entry => entry.guid).ToArray() : Array.Empty<string>();
+            bool resolves = FindRootOrNull(destination, "Holder").GetComponent<GuidReferenceHolder>().gameObjectRef.GameObject == moved;
+            string guid = GetSavedState("guid");
+            CleanUp();
+
+            CollectionAssert.AreEqual(new[] { guid }, entries);
+            Assert.IsTrue(resolves);
         }
 
         private static GameObject FindRootOrNull(Scene scene, string name)
@@ -669,7 +738,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(EditorSceneManager.SaveScene(scene, ScenePath));
             var cube = new GameObject("Cube", typeof(BoxCollider));
             SceneManager.MoveGameObjectToScene(cube, scene);
-            Assert.IsTrue(GuidUtility.TryGetOrCreateGuid(cube, out GUID guid, out string reason), reason);
+            Assert.IsTrue(GuidUtility.TryGetOrComputeGuid(cube, out GUID guid, out string reason), reason);
+            GuidUtility.AddGuidToRegistry(cube, guid);
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
             Assert.AreSame(cube, GuidManager.ResolveGuid(guid), "The GUID doesn't resolve in Edit Mode.");
             return guid;

@@ -86,10 +86,11 @@ namespace EmreeDev.UnityGuidReference.Tests
             NestedReferenceHolder holder = CreateHolder(owner);
             GUID[] guids = new[] { "array.Array.data[1]", "list.Array.data[0]", "nested.reference", "nestedList.Array.data[0].reference", "node.next.reference" }
                 .Select(path => AssignNewTarget(holder, path)).ToArray();
+            GUID[] registered = { CreateGuid(CreateGameObject(_targets, "A")), CreateGuid(CreateGameObject(_targets, "B")) };
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
 
             CollectionAssert.AreEquivalent(guids, GetGuidsReferencedByFile(owner.path));
-            CollectionAssert.AreEquivalent(guids, GuidReferenceIndex.Current.Files[_targets.path].Registered);
+            CollectionAssert.AreEquivalent(registered, GuidReferenceIndex.Current.Files[_targets.path].Registered);
             CollectionAssert.AreEquivalent(guids, GetReferencedGuidsOfScene(_targets));
             CollectionAssert.IsEmpty(GetReferencedGuidsOfScene(owner));
             AssertEqualsAFullBuild();
