@@ -29,7 +29,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             Undo.undoRedoEvent += (in UndoRedoInfo _) =>
             {
                 RebuildOutdatedIndexes();
-                ReferencedObjects.RemoveStaleObjects();
+                ReferencedObjects.UpdateFoundObjects();
             };
 
             // The lookup is cleared before the Editor returns to Edit Mode, so that nothing from Play Mode is left in
@@ -44,8 +44,8 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             EditorSceneManager.sceneSaving += (scene, _) => OnSceneSaving(scene);
 
-            // Unity reports here when objects were moved to another scene or deleted, so that their entries can be
-            // updated.
+            // Unity reports here when objects were moved to another scene, became part of a prefab or were deleted, so
+            // that their entries can be updated.
             ObjectChangeEvents.changesPublished += OnChangesPublished;
         }
 
@@ -142,26 +142,60 @@ namespace EmreeDev.UnityGuidReference.Editor
             bool moved = false;
             bool destroyed = false;
             bool updated = false;
+
+            // These GameObjects may contain an object that a broken reference is waiting for.
+            var changed = new List<(GameObject Object, bool WithChildren)>();
+            void AddChanged(EntityId id, bool withChildren = true)
+            {
+                if (EditorUtility.EntityIdToObject(id) is GameObject go && go)
+                {
+                    changed.Add((go, withChildren));
+                }
+            }
+
             for (int i = 0; i < stream.length; i++)
             {
                 switch (stream.GetEventType(i))
                 {
                     case ObjectChangeKind.ChangeGameObjectParent:
-                        stream.GetChangeGameObjectParentEvent(i, out ChangeGameObjectParentEventArgs args);
-                        moved |= args.previousScene != args.newScene;
+                        stream.GetChangeGameObjectParentEvent(i, out ChangeGameObjectParentEventArgs parentArgs);
+                        if (parentArgs.previousScene != parentArgs.newScene)
+                        {
+                            moved = true;
+                            AddChanged(parentArgs.entityId);
+                        }
+
+                        break;
+                    // Unity also sends this when an undo restores a GameObject.
+                    case ObjectChangeKind.CreateGameObjectHierarchy:
+                        stream.GetCreateGameObjectHierarchyEvent(i, out CreateGameObjectHierarchyEventArgs createArgs);
+                        AddChanged(createArgs.entityId);
                         break;
                     case ObjectChangeKind.DestroyGameObjectHierarchy:
                         destroyed = true;
                         break;
-                    // Unity sends these when a component is added or removed, and when reverting a prefab instance
-                    // removes added objects.
+                    // Unity sends these when a component is added or removed, when reverting a prefab instance removes
+                    // added objects, and when an object becomes part of a prefab, which gives it another fileID.
                     case ObjectChangeKind.ChangeGameObjectStructure:
+                        stream.GetChangeGameObjectStructureEvent(i, out ChangeGameObjectStructureEventArgs structureArgs);
+                        AddChanged(structureArgs.entityId, withChildren: false);
+                        destroyed = true;
+                        updated = true;
+                        break;
                     case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
+                        stream.GetChangeGameObjectStructureHierarchyEvent(i, out ChangeGameObjectStructureHierarchyEventArgs hierarchyArgs);
+                        AddChanged(hierarchyArgs.entityId);
                         destroyed = true;
                         updated = true;
                         break;
                     // Reverting a prefab instance can bring back a child that was removed.
                     case ObjectChangeKind.UpdatePrefabInstances:
+                        stream.GetUpdatePrefabInstancesEvent(i, out UpdatePrefabInstancesEventArgs instancesArgs);
+                        foreach (EntityId id in instancesArgs.entityIds)
+                        {
+                            AddChanged(id);
+                        }
+
                         updated = true;
                         break;
                 }
@@ -172,14 +206,19 @@ namespace EmreeDev.UnityGuidReference.Editor
                 MoveStrayEntries();
             }
 
+            if (moved || updated)
+            {
+                ReferencedObjects.AddEntriesForChangedObjects();
+            }
+
             if (destroyed)
             {
                 GuidDeleteWarning.QueueWarning(RebuildOutdatedIndexes());
             }
 
-            if (destroyed || updated)
+            if (destroyed || changed.Count > 0)
             {
-                ReferencedObjects.RemoveStaleObjects(searchAgain: updated);
+                ReferencedObjects.UpdateFoundObjects(changed);
             }
         }
 
@@ -189,11 +228,12 @@ namespace EmreeDev.UnityGuidReference.Editor
             // that state.
             ActivateRegistry(FindRegistry(scene));
 
-            // Unity doesn't report when code moves an object without Undo. The entry has to be moved before saving,
+            // Unity doesn't report when code changes an object without Undo. The entries have to be right before saving,
             // because Unity doesn't save references to objects in other scenes.
             if (IsEditing)
             {
                 MoveStrayEntries();
+                ReferencedObjects.AddEntriesForChangedObjects();
             }
         }
 

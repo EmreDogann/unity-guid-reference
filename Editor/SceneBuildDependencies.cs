@@ -235,11 +235,11 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            Dictionary<ulong, Object> found = ReferencedObjects.FindObjectsByFileId(scene, missing.Select(target => target.FileId).ToHashSet());
+            Dictionary<(ulong, Hash128), Object> found = ReferencedObjects.FindObjectsInScene(scene, missing.Select(target => target.Key).ToHashSet());
             foreach (CachedTarget target in missing)
             {
                 // If two objects have the same GUID, only the first one gets an entry.
-                if (found.TryGetValue(target.FileId, out Object obj) && target.MatchesTypeOf(obj) && !listed.Contains(target.Guid))
+                if (found.TryGetValue(target.Key, out Object obj) && !listed.Contains(target.Guid))
                 {
                     listed.Add(target.Guid, obj);
                     registry = registry ? registry : GuidRegistryUtility.CreateRegistryWithoutUndo(scene);

@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.Linq;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
@@ -578,6 +579,70 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             GuidTestFixture.DestroyRegistry(scene);
             return asker.reference;
+        }
+
+        /// <summary>
+        ///     Objects that were found before a script reload are still known afterwards. A deleted object is searched
+        ///     for once, and an undo can still bring it back.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator FoundObjects_ResolveAfterADomainReload_WithoutANewSearch()
+        {
+            if (GetSavedState("stage") == "")
+            {
+                GuidReference saved = SetUpReferencedScene();
+                Assert.IsNotNull(GuidReferenceIndex.Current);
+                Scene scene = SceneManager.GetActiveScene();
+                var holder = new GameObject("Holder").AddComponent<GuidReferenceHolder>();
+                holder.array = new[] { new GuidReference() };
+                var deleted = new GameObject("Deleted");
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+                using (var serializedObject = new SerializedObject(holder))
+                {
+                    foreach ((string path, Object target) in new (string, Object)[]
+                                 { ("colliderRef", FindRootOrNull(scene, "Singleton").GetComponent<BoxCollider>()), ("array.Array.data[0]", deleted) })
+                    {
+                        Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(serializedObject.FindProperty(path), target, out string reason), reason);
+                    }
+                }
+
+                // No saved file has these targets, so they are only known from being read here.
+                Object.DestroyImmediate(GuidRegistryUtility.FindRegistry(scene).gameObject);
+                var script = FindRootOrNull(scene, "Asker").GetComponent<AwakeReference>();
+                string line = CachedTarget.FormatReferenceLine(PlayGuid, script);
+                SessionState.SetString(Key + "created", line);
+                Assert.AreSame(script, GuidLookup.ResolveAs(PlayGuid, typeof(AwakeReference), cachedTarget: line));
+                Assert.IsTrue(saved.GameObject && holder.colliderRef.Component && holder.array[0].GameObject);
+                Undo.DestroyObjectImmediate(deleted);
+                SessionState.SetString(Key + "stage", "found");
+                EditorUtility.RequestScriptReload();
+                yield return new WaitForDomainReload();
+            }
+
+            Scene reloaded = SceneManager.GetActiveScene();
+            var asker = FindRootOrNull(reloaded, "Asker").GetComponent<AwakeReference>();
+            var unsaved = FindRootOrNull(reloaded, "Holder").GetComponent<GuidReferenceHolder>();
+            Object foundScript = GuidLookup.ResolveAs(PlayGuid, typeof(AwakeReference), cachedTarget: GetSavedState("created"));
+            Object[] found = { asker.reference.GameObject, unsaved.colliderRef.Component, foundScript };
+            Object[] expected = { FindRootOrNull(reloaded, "Cube"), FindRootOrNull(reloaded, "Singleton").GetComponent<BoxCollider>(), asker };
+            bool allFound = found.SequenceEqual(expected);
+            int searches = ReferencedObjects.SceneSearchCount;
+            bool missing = !unsaved.array[0].GameObject;
+            int searchesForMissing = ReferencedObjects.SceneSearchCount;
+
+            Undo.PerformUndo();
+            yield return null;
+            yield return null;
+            bool restored = unsaved.array[0].GameObject;
+            int searchesAfterUndo = ReferencedObjects.SceneSearchCount;
+            CleanUp();
+
+            Assert.IsTrue(allFound);
+            Assert.AreEqual(0, searches);
+            Assert.IsTrue(missing);
+            Assert.AreEqual(1, searchesForMissing);
+            Assert.IsTrue(restored);
+            Assert.AreEqual(1, searchesAfterUndo);
         }
 
         private static GameObject FindRootOrNull(Scene scene, string name)

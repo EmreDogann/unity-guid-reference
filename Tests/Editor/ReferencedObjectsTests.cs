@@ -1,4 +1,7 @@
+using System;
 using System.Collections;
+using System.IO;
+using System.Linq;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
@@ -184,7 +187,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void MissAfterAnUndo_OnlyWalksTheTargetsScene()
+        public void BrokenReferences_SearchNoScene_AfterAnUndo()
         {
             Scene other = CreateScene("Other", true);
             GameObject inOther = CreateGameObject(other, "InOther");
@@ -199,13 +202,139 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(_holder.gameObjectRef.GameObject);
             Assert.IsFalse(_holder.array[0].GameObject);
             CreateGameObject(_owner, "Unrelated");
+            int searches = ReferencedObjects.SceneSearchCount;
             Undo.PerformUndo();
 
-            int searches = ReferencedObjects.SceneSearchCount;
             Assert.IsFalse(_holder.array[0].GameObject);
-            Assert.AreEqual(searches + 1, ReferencedObjects.SceneSearchCount);
             Assert.IsFalse(_holder.gameObjectRef.GameObject);
-            Assert.AreEqual(searches + 2, ReferencedObjects.SceneSearchCount);
+            Assert.AreEqual(searches, ReferencedObjects.SceneSearchCount);
+        }
+
+        public enum Return
+        {
+            UndoDeletion,
+            RedoCreation,
+            UndoMove,
+            AddComponentAgain,
+            AddComponentWithoutUndo,
+            RestorePrefabFile
+        }
+
+        /// <summary>
+        ///     The reference is read while its object is missing. When the object comes back, only the GameObjects that
+        ///     Unity reports as changed may be checked, or the whole scene when it is saved.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator ObjectThatComesBack_Resolves_WithoutANewSearch([Values] Return way)
+        {
+            Scene other = CreateScene("Other", true);
+            string prefab = PrefabPath("Crate");
+            Object target = _cube;
+            if (way == Return.RedoCreation)
+            {
+                target = CreateGameObject(_targets, "Created");
+            }
+            else if (way is Return.AddComponentAgain or Return.AddComponentWithoutUndo)
+            {
+                target = Undo.AddComponent<BoxCollider>(_cube);
+            }
+            else if (way == Return.RestorePrefabFile)
+            {
+                var crate = new GameObject("Crate");
+                new GameObject("Lid").transform.SetParent(crate.transform);
+                target = InstantiatePrefab(CreatePrefabAsset(crate, "Crate"), _targets).transform.GetChild(0).gameObject;
+            }
+
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            _holder.array = new[] { new GuidReference() };
+            GUID guid = AssignWithoutEntry(target is Collider ? "colliderRef" : "array.Array.data[0]", target);
+            Object Read() => target is Collider ? _holder.colliderRef.Component : _holder.array[0].GameObject;
+
+            Assert.AreEqual(target, Read());
+
+            // Without this, the object would still be known from before it was removed.
+            ReferencedObjects.ClearAll();
+            string prefabText = way == Return.RestorePrefabFile ? File.ReadAllText(prefab) : null;
+            Undo.IncrementCurrentGroup();
+            switch (way)
+            {
+                case Return.UndoDeletion:
+                    Undo.DestroyObjectImmediate(target);
+                    break;
+                case Return.RedoCreation:
+                    Undo.DestroyObjectImmediate(target);
+                    Undo.PerformUndo();
+                    Undo.PerformRedo();
+                    break;
+                case Return.UndoMove:
+                    MoveToScene(_cube, other);
+                    break;
+                case Return.AddComponentAgain:
+                    Undo.DestroyObjectImmediate(target);
+                    break;
+                case Return.AddComponentWithoutUndo:
+                    Object.DestroyImmediate(target);
+                    break;
+                case Return.RestorePrefabFile:
+                    GameObject contents = PrefabUtility.LoadPrefabContents(prefab);
+                    Object.DestroyImmediate(contents.transform.GetChild(0).gameObject);
+                    PrefabUtility.SaveAsPrefabAsset(contents, prefab);
+                    PrefabUtility.UnloadPrefabContents(contents);
+                    break;
+            }
+
+            yield return null;
+            yield return null;
+            Assert.IsFalse(Read(), "The object isn't missing.");
+            int searches = ReferencedObjects.SceneSearchCount;
+
+            switch (way)
+            {
+                case Return.AddComponentAgain:
+                    Undo.AddComponent<BoxCollider>(_cube);
+                    break;
+                case Return.AddComponentWithoutUndo:
+                    _cube.AddComponent<BoxCollider>();
+                    EditorSceneManager.MarkSceneDirty(_targets);
+                    Assert.IsTrue(EditorSceneManager.SaveScene(_targets));
+                    break;
+                case Return.RestorePrefabFile:
+                    File.WriteAllText(prefab, prefabText);
+                    AssetDatabase.ImportAsset(prefab);
+                    break;
+                default:
+                    Undo.PerformUndo();
+                    break;
+            }
+
+            yield return null;
+            yield return null;
+            Assert.IsTrue(Read());
+            Assert.AreEqual(guid, GuidUtility.ComputeDeterministicGuid(Read(), 0));
+            Assert.AreEqual(searches, ReferencedObjects.SceneSearchCount);
+        }
+
+        /// <summary>
+        ///     A search only gets the types of components from Unity that the targets have, so each kind of target needs
+        ///     to be tried separately.
+        /// </summary>
+        [Test]
+        public void TargetsOfEveryKind_AreFound()
+        {
+            Object[] targets =
+            {
+                _cube, new GameObject("Rect", typeof(RectTransform)), _cube.GetComponent<BoxCollider>(), _cube.AddComponent<Light>(),
+                _cube.AddComponent<NestedReferenceHolder>()
+            };
+            SceneManager.MoveGameObjectToScene((GameObject)targets[1], _targets);
+            EditorSceneManager.MarkSceneDirty(_targets);
+            Assert.IsTrue(EditorSceneManager.SaveScene(_targets));
+            foreach (Object target in targets)
+            {
+                ReferencedObjects.ClearAll();
+                GUID guid = GuidUtility.ComputeDeterministicGuid(target, 0);
+                Assert.AreSame(target, GuidLookup.ResolveAs(guid, typeof(Object), cachedTarget: CachedTarget.FormatReferenceLine(guid, target)));
+            }
         }
 
         /// <summary>
@@ -243,6 +372,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             DestroyRegistry(_targets);
             Assert.AreSame(script, GuidLookup.ResolveAs(scriptGuid, typeof(Object), cachedTarget: CachedTarget.FormatReferenceLine(scriptGuid, script)));
             Assert.AreSame(script, GuidManager.ResolveGuid(scriptGuid));
+            Assert.AreSame(_cube, _holder.gameObjectRef.GameObject);
 
             Undo.IncrementCurrentGroup();
             Undo.DestroyObjectImmediate(_cube);
@@ -337,6 +467,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(fileId, GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(other)), "Unity no longer reuses the fileID.");
             Assert.IsNull(GuidManager.ResolveGuid(guid));
             Assert.IsFalse(GuidManager.TryGetGuid(other, out _));
+
+            // The scene was already searched for this fileID, but not for this type.
+            GUID merged = ParseGuid(MergedGuidText);
+            Assert.AreSame(other, GuidLookup.ResolveAs(merged, typeof(Object), cachedTarget: CachedTarget.FormatReferenceLine(merged, other)));
         }
 
         /// <summary>

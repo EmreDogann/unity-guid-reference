@@ -145,7 +145,8 @@ namespace EmreeDev.UnityGuidReference.Tests
                     index.UpdateFiles(new[] { file }, Array.Empty<string>());
                     ReferencedObjects.ClearAll();
                 }, () => Assert.AreSame(objects[^1], GuidManager.ResolveGuid(Perf.MakeGuid(1, targetCount))));
-                double refresh = Perf.Measure($"Checking {setup}", 1, () => ReferencedObjects.RemoveStaleObjects());
+                double refresh = Perf.Measure($"Checking {setup}", 1, () => ReferencedObjects.UpdateFoundObjects());
+                double changes = Perf.Measure($"Looking for changed objects, {setup}", 1, ReferencedObjects.AddEntriesForChangedObjects);
                 GuidReference unsaved = null;
                 double unsavedRead = Perf.Measure($"Reading a reference that isn't saved, {setup}", 1, () =>
                 {
@@ -181,13 +182,22 @@ namespace EmreeDev.UnityGuidReference.Tests
                     }
                 });
 
+                GUID missing = Perf.MakeGuid(4, 2);
+                CachedTarget.TryParseReferenceLine(CachedTarget.FormatReferenceLine(missing, objects[0]), out CachedTarget known);
+                GuidLookup.TryResolve(missing, out _, $"guidref/{missing}/{known.Scene}/7/UnityEngine.GameObject/");
+                (GameObject, bool)[] changed = { (objects[0], true) };
+                double oneChange = Perf.Measure($"Checking one changed object for a broken reference, {setup}", 1,
+                    () => ReferencedObjects.UpdateFoundObjects(changed));
+
                 Assert.Less(search, 500000, "Searching takes over 500 ms.");
+                Assert.Less(oneChange, 10000, "Checking one changed object takes over 10 ms.");
                 Assert.Less(unsavedRead, 500000, "Reading a reference that isn't saved takes over 500 ms.");
                 Assert.Less(tables, 100000, "Grouping the targets takes over 100 ms.");
                 Assert.Less(comparison, 100000, "Comparing the scenes' targets takes over 100 ms.");
                 Assert.Less(byObject, 20, "Asking for an object's GUID takes over 20 \u00b5s.");
                 Assert.Less(read, 20, "Reading a broken reference takes over 20 \u00b5s.");
                 Assert.Less(refresh, 30000, "Checking takes over 30 ms.");
+                Assert.Less(changes, 30000, "Looking for changed objects takes over 30 ms.");
                 Assert.Less(miss, 20, "A missed lookup takes over 20 \u00b5s.");
             }
             finally

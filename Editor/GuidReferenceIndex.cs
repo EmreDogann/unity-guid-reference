@@ -57,6 +57,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             _current = scan.Index;
             _current.SaveCache(CachePath);
             SceneBuildDependencies.RequestDependencyUpdate();
+            ReferencedObjects.RequestSearch();
             return _current;
         }
 

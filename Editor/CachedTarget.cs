@@ -43,6 +43,12 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal readonly Hash128 Type;
 
+        /// <summary>
+        ///     Identifies the target in its scene. The fileID alone isn't enough, because a new component can get the
+        ///     fileID of one that was deleted.
+        /// </summary>
+        internal (ulong FileId, Hash128 Type) Key => (FileId, Type);
+
         private CachedTarget(GUID guid, GUID scene, ulong fileId, Hash128 type)
         {
             Guid = guid;
@@ -78,13 +84,10 @@ namespace EmreeDev.UnityGuidReference.Editor
             return GetTypeIdAndHash(target).Id;
         }
 
-        /// <summary>
-        ///     Checks whether the object has the type that is stored here. The fileID alone isn't enough, because a new
-        ///     component can get the fileID of one that was deleted.
-        /// </summary>
-        internal bool MatchesTypeOf(Object obj)
+        /// <summary>Returns the hash that <see cref="Type" /> has for targets like this object.</summary>
+        internal static Hash128 GetTypeHash(Object target)
         {
-            return Type == GetTypeIdAndHash(obj).Hash;
+            return GetTypeIdAndHash(target).Hash;
         }
 
         private static (string Id, Hash128 Hash) GetTypeIdAndHash(Object target)
