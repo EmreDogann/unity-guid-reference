@@ -7,8 +7,8 @@ using UnityEngine;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     The deterministic GUID of a scene object. Using GlobalObjectID as a building block.
-    ///     Specification - SHA-256 Hash of (keeping the first 16 bytes):
+    ///     Computes the deterministic GUID of a scene object, so that every machine creates the same GUID for it.
+    ///     The GUID is made of the first 16 bytes of a SHA-256 hash of these values:
     ///     - Version tag `UGR1`
     ///     - Scene's asset GUID (16 bytes)
     ///     - Normalised fileID (8 bytes, little-endian)
@@ -20,18 +20,16 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private static readonly byte[] VersionTag = { (byte)'U', (byte)'G', (byte)'R', (byte)'1' };
 
-        // Reusing like this is not thread-safe.
+        // This instance is reused for every hash, so GUIDs can only be computed on one thread.
         private static readonly SHA256 Sha = SHA256.Create();
 
         /// <summary>
-        ///     The fileID an object keeps when its prefab instance is unpacked using the formula:
-        ///     `(a ^ p) & 0x7fffffffffffffff`
-        ///     where `a` is its fileID in the source prefab and `p` the PrefabInstance fileID (0 outside prefabs).
-        ///     Normalizing here means making everything the unpacked ID, so unpacking prefab instance doesn't break
-        ///     the hash.
+        ///     Returns the fileID that an object has after its prefab instance is unpacked, so that unpacking doesn't
+        ///     change its GUID.
         /// </summary>
         /// <remarks>
-        ///     Unity doesn't document this formula. Sources:
+        ///     Unity computes it as <c>(a ^ p) &amp; 0x7fffffffffffffff</c>, where <c>a</c> is the fileID in the source
+        ///     prefab and <c>p</c> is the fileID of the PrefabInstance, or 0 outside of prefabs. This isn't documented:
         ///     https://discussions.unity.com/t/how-is-fileid-generated-for-m_correspondingsourceobject/754235#post-4851011
         ///     https://uninomicon.com/globalobjectid
         /// </remarks>
@@ -46,10 +44,10 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The hash for one salt. May be all zero, which callers skip.
-        ///     Salt helps handle rare collisions.
+        ///     Computes the GUID for one salt, so that the caller can try another salt if the GUID is already used. The
+        ///     result can be all zero, which isn't a valid GUID either.
         /// </summary>
-        internal static GUID Compute(GUID sceneAssetGuid, ulong normalizedFileId, uint salt)
+        internal static GUID ComputeGuid(GUID sceneAssetGuid, ulong normalizedFileId, uint salt)
         {
             var input = new byte[VersionTag.Length + 16 + 8 + 4];
             VersionTag.CopyTo(input, 0);

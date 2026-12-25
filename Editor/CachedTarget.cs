@@ -10,33 +10,37 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     What a cross scene reference stores about its target, so the target can be tracked down.
-    ///     Saved as one line of text:
+    ///     Describes the target of a GUID, so that the target can be found even if its registry entry is missing.
+    ///     It is saved as one line of text, which has one of these formats:
     ///     <code>guidref/[GUID]/[scene asset GUID]/[normalised fileID]/[type]/</code> for references
     ///     <code>guidref/entry/[GUID]/[type]/</code> for registry entries
     /// </summary>
     internal readonly struct CachedTarget : IEquatable<CachedTarget>
     {
-        /// <summary>What every line starts with.</summary>
+        /// <summary>Every line starts with this text, so that the lines can be found in any file.</summary>
         internal const string Marker = "guidref/";
 
         private const string EntryPart = "entry";
         private const byte Separator = (byte)'/';
 
-        /// <summary>The fileID of the only script in a .cs file.</summary>
+        /// <summary>Unity gives this fileID to the script in every .cs file.</summary>
         private const long ScriptFileId = 11500000;
 
         private static readonly Dictionary<Type, (string Id, Hash128 Hash)> TypeIds = new Dictionary<Type, (string, Hash128)>();
 
         internal readonly GUID Guid;
 
-        /// <summary>The scene's asset GUID.</summary>
+        /// <summary>This is the asset GUID of the target's scene.</summary>
         internal readonly GUID Scene;
 
-        /// <summary>The target's normalised fileID.</summary>
+        /// <summary>
+        ///     This is the target's fileID as <see cref="GuidHash.NormalizeFileId(GlobalObjectId)" /> returns it.
+        /// </summary>
         internal readonly ulong FileId;
 
-        /// <summary>The hash of the target's <see cref="GetTypeId" />.</summary>
+        /// <summary>
+        ///     This is a hash of the target's <see cref="GetTypeId" />, which is faster to compare than the text.
+        /// </summary>
         internal readonly Hash128 Type;
 
         private CachedTarget(GUID guid, GUID scene, ulong fileId, Hash128 type)
@@ -47,32 +51,38 @@ namespace EmreeDev.UnityGuidReference.Editor
             Type = type;
         }
 
-        /// <summary>The line for a reference, or empty if its target isn't in a saved scene.</summary>
-        internal static string Describe(GUID guid, Object obj)
+        /// <summary>
+        ///     Returns the line for a reference, or an empty string if the target isn't in a saved scene.
+        /// </summary>
+        internal static string FormatReferenceLine(GUID guid, Object obj)
         {
-            if (!SceneObjects.GetGuidTarget(obj, out Object target, out GameObject go))
+            if (!SceneObjects.TryGetGuidTarget(obj, out Object target, out GameObject go))
             {
                 return string.Empty;
             }
 
-            (GUID scene, ulong fileId) = GuidUtility.GetHashInput(target, go.scene);
+            (GUID scene, ulong fileId) = GuidUtility.GetSceneGuidAndFileId(target, go.scene);
             return scene.Empty() || fileId == 0 ? string.Empty : $"{Marker}{guid}/{scene}/{fileId}/{GetTypeId(target)}/";
         }
 
-        /// <summary>The line for a registry entry.</summary>
-        internal static string DescribeEntry(GUID guid, Object target)
+        internal static string FormatEntryLine(GUID guid, Object target)
         {
             return $"{Marker}{EntryPart}/{guid}/{GetTypeId(target)}/";
         }
 
-        /// <summary>The asset GUID of the object's script, or the name of a built-in type.</summary>
+        /// <summary>
+        ///     Returns the asset GUID of the object's script, or the type's full name if it is a built-in type.
+        /// </summary>
         internal static string GetTypeId(Object target)
         {
             return GetTypeIdAndHash(target).Id;
         }
 
-        /// <summary>Whether the object has the type the reference stores. Another component can take over a fileID.</summary>
-        internal bool HasTypeOf(Object obj)
+        /// <summary>
+        ///     Checks whether the object has the type that is stored here. The fileID alone isn't enough, because a new
+        ///     component can get the fileID of one that was deleted.
+        /// </summary>
+        internal bool MatchesTypeOf(Object obj)
         {
             return Type == GetTypeIdAndHash(obj).Hash;
         }
@@ -93,38 +103,44 @@ namespace EmreeDev.UnityGuidReference.Editor
             return known;
         }
 
-        internal static bool TryParse(string line, out CachedTarget target)
+        internal static bool TryParseReferenceLine(string line, out CachedTarget target)
         {
             target = default;
             return line != null && line.StartsWith(Marker, StringComparison.Ordinal) &&
-                   TryRead(Encoding.ASCII.GetBytes(line).AsSpan(Marker.Length), out target, out bool isEntry) && !isEntry;
+                   TryParseAfterMarker(Encoding.ASCII.GetBytes(line).AsSpan(Marker.Length), out target, out bool isEntry) && !isEntry;
         }
 
-        /// <summary>Reads a line from after its <see cref="Marker" />, on any thread.</summary>
-        internal static bool TryRead(ReadOnlySpan<byte> text, out CachedTarget target, out bool isEntry)
+        /// <summary>
+        ///     Parses the part of a line that follows its <see cref="Marker" />. This runs on background threads, so it
+        ///     can't use any Unity API that is limited to the main thread.
+        /// </summary>
+        internal static bool TryParseAfterMarker(ReadOnlySpan<byte> text, out CachedTarget target, out bool isEntry)
         {
             target = default;
-            ReadOnlySpan<byte> part = Take(ref text);
+            ReadOnlySpan<byte> part = TakeNextPart(ref text);
             isEntry = part.Length == EntryPart.Length;
-            if (!TryParseGuid(isEntry ? Take(ref text) : part, out GUID guid))
+            if (!TryParseGuid(isEntry ? TakeNextPart(ref text) : part, out GUID guid))
             {
                 return false;
             }
 
             GUID scene = default;
             ulong fileId = 0;
-            if (!isEntry && (!TryParseGuid(Take(ref text), out scene) || !TryParseNumber(Take(ref text), out fileId)))
+            if (!isEntry && (!TryParseGuid(TakeNextPart(ref text), out scene) || !TryParseNumber(TakeNextPart(ref text), out fileId)))
             {
                 return false;
             }
 
-            ReadOnlySpan<byte> type = Take(ref text);
+            ReadOnlySpan<byte> type = TakeNextPart(ref text);
             target = new CachedTarget(guid, scene, fileId, Hash128.Compute(Encoding.ASCII.GetString(type)));
             return type.Length > 0;
         }
 
-        /// <summary>Takes the next part, or nothing if no separator ends it.</summary>
-        private static ReadOnlySpan<byte> Take(ref ReadOnlySpan<byte> text)
+        /// <summary>
+        ///     Removes the next part from the text and returns it, or returns an empty span if there is no separator
+        ///     left.
+        /// </summary>
+        private static ReadOnlySpan<byte> TakeNextPart(ref ReadOnlySpan<byte> text)
         {
             int length = text.IndexOf(Separator);
             if (length < 0)

@@ -10,14 +10,17 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     The Editor fills the shared lookup from the loaded scenes, so <see cref="GuidManager" /> resolves outside
-    ///     Play Mode as soon as a registry changes.
+    ///     Tests that <see cref="GuidManager" /> also works in Edit Mode, where the lookup is updated whenever a
+    ///     registry changes.
     /// </summary>
     public class GuidEditorLookupTests : GuidTestFixture
     {
-        private static readonly GUID SharedGuid = Parse("c0de0000000000000000000000000001");
+        private static readonly GUID SharedGuid = ParseGuid("c0de0000000000000000000000000001");
 
-        /// <summary>Undo removes the registry only when Create GUID made it.</summary>
+        /// <summary>
+        ///     Undoing the first GUID of a scene also removes the registry that was created for it, but an existing
+        ///     registry has to stay.
+        /// </summary>
         [Test]
         public void CreateGuid_UndoAndRedo_AreFollowed([Values] bool registryExists)
         {
@@ -107,32 +110,35 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene first = CreateScene("First");
             Scene second = CreateScene("Second", true);
             GameObject inFirst = CreateGameObject(first, "InFirst");
-            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(first), SharedGuid, inFirst);
-            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid,
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(first), SharedGuid, inFirst);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid,
                 CreateGameObject(second, "InSecond"));
 
             Assert.AreSame(inFirst, GuidManager.ResolveGuid(SharedGuid));
             LogAssert.NoUnexpectedReceived();
         }
 
-        /// <summary>An entry whose GUID resolves to another object gives its own object no GUID, wherever the Editor asks.</summary>
+        /// <summary>
+        ///     If the GUID in an object's entry resolves to another object, the Editor has to treat the first object as
+        ///     if it has no GUID.
+        /// </summary>
         [Test]
         public void SameGuidInTwoScenes_TheSecondObjectHasNoGuid_UntilAReferenceGivesItOne()
         {
             Scene first = CreateScene("First");
             Scene second = CreateScene("Second", true);
-            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(first), SharedGuid,
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(first), SharedGuid,
                 CreateGameObject(first, "InFirst"));
             var holder = CreateGameObject(first, "Holder").AddComponent<GuidReferenceHolder>();
             GameObject inSecond = CreateGameObject(second, "InSecond");
-            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid, inSecond);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(second), SharedGuid, inSecond);
 
-            Assert.IsFalse(GuidUtility.HasGuid(inSecond));
+            Assert.IsFalse(GuidUtility.HasRegisteredGuid(inSecond));
             Assert.IsNull(GuidLookup.GetGuids(inSecond));
             Assert.IsFalse(GuidUtility.RemoveGuid(inSecond, SharedGuid));
 
             SerializedProperty property = new SerializedObject(holder).FindProperty(nameof(GuidReferenceHolder.gameObjectRef));
-            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, inSecond, out string reason), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(property, inSecond, out string reason), reason);
             GUID created = holder.gameObjectRef.Guid;
             Assert.AreNotEqual(SharedGuid, created);
             Assert.AreSame(inSecond, GuidManager.ResolveGuid(created));
@@ -169,7 +175,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID first = CreateGuid(firstObject);
             GUID second = CreateGuid(CreateGameObject(scene, "Second"));
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
-            GuidRegistryUtility.Remove(registry, first, firstObject);
+            GuidRegistryUtility.RemoveEntry(registry, first, firstObject);
 
             Undo.IncrementCurrentGroup();
             Undo.DestroyObjectImmediate(registry.gameObject);

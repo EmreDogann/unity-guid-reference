@@ -10,7 +10,8 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Draws every <see cref="GuidReferenceBase" /> field, in lists and subclasses too, as a <see cref="GuidReferenceField" />.
+    ///     Draws every <see cref="GuidReferenceBase" /> field as a <see cref="GuidReferenceField" />, including fields
+    ///     in lists and fields of derived types.
     /// </summary>
     [CustomPropertyDrawer(typeof(GuidReferenceBase), true)]
     internal sealed class GuidReferenceDrawer : PropertyDrawer
@@ -22,8 +23,8 @@ namespace EmreeDev.UnityGuidReference.Editor
     }
 
     /// <summary>
-    ///     An object field for one GUID reference. It keeps the property's path, not the property, so list elements
-    ///     never share state.
+    ///     Shows an object field for one GUID reference. It stores the path of the property instead of the property
+    ///     itself, so that the elements of a list never share state.
     /// </summary>
     internal sealed class GuidReferenceField : VisualElement
     {
@@ -32,7 +33,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         private const string DisplayLabelClass = "unity-object-field-display__label";
         private const string DisplayIconClass = "unity-object-field-display__icon";
 
-        /// <summary>Unity's object picker window, which exists only while it's open.</summary>
+        /// <summary>
+        ///     This is the internal type of Unity's object picker window, which only exists while the picker is open.
+        /// </summary>
         private static readonly Type PickerType = typeof(EditorWindow).Assembly.GetType("UnityEditor.ObjectSelector");
 
         private readonly SerializedObject _serializedObject;
@@ -40,7 +43,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         private readonly HelpBox _help;
         private bool _refreshQueued;
 
-        // The picker sets the field's value for every object clicked in it, so only the last one is assigned.
+        // The object picker sets the field's value for every object that is clicked in it, so the last one is kept here
+        // and assigned when the picker closes.
         private bool _waitingForPicker;
         private Object _beforePicker;
         private Object _picked;
@@ -61,37 +65,38 @@ namespace EmreeDev.UnityGuidReference.Editor
             _help = new HelpBox { style = { display = DisplayStyle.None } };
             Add(_help);
 
-            this.TrackPropertyValue(property, _ => QueueRefresh());
+            this.TrackPropertyValue(property, _ => QueueDisplayRefresh());
             RegisterCallback<AttachToPanelEvent>(_ =>
             {
-                GuidLookup.Changed += QueueRefresh;
-                Refresh();
+                GuidLookup.Changed += QueueDisplayRefresh;
+                RefreshDisplay();
             });
-            RegisterCallback<DetachFromPanelEvent>(_ => GuidLookup.Changed -= QueueRefresh);
+            RegisterCallback<DetachFromPanelEvent>(_ => GuidLookup.Changed -= QueueDisplayRefresh);
         }
 
         internal ObjectField Field { get; }
 
-        /// <summary>The path of the property this field draws.</summary>
         internal string Path => _path;
 
         internal Type TargetType { get; }
 
-        /// <summary>The message under the field, or null when it's hidden.</summary>
+        /// <summary>Gets the message that is shown under the field, or null if there is none.</summary>
         internal string Message => _help.style.display == DisplayStyle.None ? null : _help.text;
 
-        /// <summary>Picks <paramref name="obj" /> as dragging it onto the field does, even if the field already shows it.</summary>
-        internal void SetValue(Object obj)
+        /// <summary>
+        ///     Assigns <paramref name="obj" /> as if it was dragged onto the field, even if the field already shows it.
+        /// </summary>
+        internal void SetValueAndAssign(Object obj)
         {
             Field.SetValueWithoutNotify(obj);
-            Pick(obj);
+            AssignToProperty(obj);
         }
 
         private void OnValueChanged(ChangeEvent<Object> evt)
         {
             if (!IsPickerOpen())
             {
-                Pick(evt.newValue);
+                AssignToProperty(evt.newValue);
                 return;
             }
 
@@ -112,14 +117,15 @@ namespace EmreeDev.UnityGuidReference.Editor
 
                 _waitingForPicker = false;
 
-                // A canceled picker puts the old value back, which for a target in an unloaded scene is null.
+                // Canceling the picker restores the old value, which is null for a target in an unloaded scene.
+                // Assigning that value would clear the reference.
                 if (_picked == _beforePicker)
                 {
-                    Refresh();
+                    RefreshDisplay();
                 }
                 else
                 {
-                    Pick(_picked);
+                    AssignToProperty(_picked);
                 }
             }).Every(100).Until(() => !_waitingForPicker);
         }
@@ -129,7 +135,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             return PickerType != null && Resources.FindObjectsOfTypeAll(PickerType).Length > 0;
         }
 
-        private void Pick(Object obj)
+        private void AssignToProperty(Object obj)
         {
             HideMessage();
             SerializedProperty property = FindProperty();
@@ -138,27 +144,31 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            bool hadGuid = !obj || GuidUtility.HasGuid(obj);
-            if (!GuidReferenceUtility.TryAssign(property, obj, out string reason))
+            bool hadGuid = !obj || GuidUtility.HasRegisteredGuid(obj);
+            if (!GuidReferenceUtility.TryAssignTarget(property, obj, out string reason))
             {
                 ShowMessage(reason, HelpBoxMessageType.Error);
             }
             else if (!hadGuid && SceneObjects.TryGetScene(obj, out Scene scene) && scene != GetOwnerScene())
             {
-                // Otherwise it's easy to save only the scene with the reference, and lose the GUID it refers to.
+                // Without this message, it is easy to save only the scene with the reference and lose the GUID that was
+                // added to the other scene.
                 ShowMessage($"'{obj.name}' got a GUID in scene '{scene.name}'. Save that scene too.", HelpBoxMessageType.Info);
             }
 
-            Refresh();
+            RefreshDisplay();
         }
 
-        /// <summary>The scene of the object that has the reference, or none for an asset.</summary>
+        /// <summary>
+        ///     Returns the scene of the object that has the reference, or an invalid scene if the reference is in an
+        ///     asset.
+        /// </summary>
         private Scene GetOwnerScene()
         {
             return _serializedObject.targetObject is Component component ? component.gameObject.scene : default;
         }
 
-        private void QueueRefresh()
+        private void QueueDisplayRefresh()
         {
             if (_refreshQueued || panel == null)
             {
@@ -169,12 +179,15 @@ namespace EmreeDev.UnityGuidReference.Editor
             schedule.Execute(() =>
             {
                 _refreshQueued = false;
-                Refresh();
+                RefreshDisplay();
             });
         }
 
-        /// <summary>Shows what the stored GUID resolves to, or what it pointed at when its scene isn't loaded.</summary>
-        internal void Refresh()
+        /// <summary>
+        ///     Shows the object that the GUID resolves to, or the name that was saved with the reference if it doesn't
+        ///     resolve.
+        /// </summary>
+        internal void RefreshDisplay()
         {
             SerializedProperty property = FindProperty();
             if (property == null || _waitingForPicker)
@@ -185,19 +198,22 @@ namespace EmreeDev.UnityGuidReference.Editor
             GUID guid = GuidReferenceUtility.GetGuid(property);
             Object resolved = guid == default
                 ? null
-                : GuidLookup.Resolve(guid, TargetType, cachedTarget: GuidReferenceUtility.GetCachedTarget(property));
+                : GuidLookup.ResolveAs(guid, TargetType, cachedTarget: GuidReferenceUtility.GetCachedTarget(property));
             Field.showMixedValue = property.hasMultipleDifferentValues;
             Field.SetValueWithoutNotify(resolved ? resolved : null);
             Field.tooltip = guid == default ? null : $"GUID {guid}";
 
             if (guid != default && !resolved && !property.hasMultipleDifferentValues)
             {
-                ShowUnresolved(property, guid);
+                ShowUnresolvedTarget(property, guid);
             }
         }
 
-        /// <summary>Writes the cached name and scene into the field's display, which shows "None" for a null value.</summary>
-        private void ShowUnresolved(SerializedProperty property, GUID guid)
+        /// <summary>
+        ///     Writes the saved name and scene directly into the field's label, because the field shows "None" for a
+        ///     null value.
+        /// </summary>
+        private void ShowUnresolvedTarget(SerializedProperty property, GUID guid)
         {
             string name = GuidReferenceUtility.GetCachedName(property);
             string scenePath = GuidReferenceUtility.GetCachedScenePath(property);
@@ -247,11 +263,13 @@ namespace EmreeDev.UnityGuidReference.Editor
                            !EditorApplication.isPlaying;
             evt.menu.AppendAction("Open Scene Additively", _ => EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive),
                 canOpen ? DropdownMenuAction.Status.Normal : DropdownMenuAction.Status.Disabled);
-            evt.menu.AppendAction("Clear", _ => SetValue(null),
+            evt.menu.AppendAction("Clear", _ => SetValueAndAssign(null),
                 guid == default ? DropdownMenuAction.Status.Disabled : DropdownMenuAction.Status.Normal);
         }
 
-        /// <summary>The property this field draws, or null once its object or element is gone.</summary>
+        /// <summary>
+        ///     Returns the property that this field draws, or null if its object or list element no longer exists.
+        /// </summary>
         private SerializedProperty FindProperty()
         {
             try
@@ -266,7 +284,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
             catch (Exception e) when (e is ArgumentNullException or ObjectDisposedException)
             {
-                // The inspector disposed the SerializedObject.
+                // The Inspector has already disposed the SerializedObject.
                 return null;
             }
         }

@@ -15,7 +15,10 @@ using UnityEngine.TestTools;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>Design rule 7: a scene whose asset GUID isn't the one its registry stores is a copy, and loses its GUIDs.</summary>
+    /// <summary>
+    ///     Tests that a copied scene loses its GUIDs. A scene is a copy if its asset GUID differs from the one that its
+    ///     registry stores.
+    /// </summary>
     public class GuidSceneRepairTests : GuidTestFixture
     {
         private static string SceneGuidOf(Scene scene)
@@ -23,7 +26,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             return AssetDatabase.AssetPathToGUID(scene.path);
         }
 
-        /// <summary>Scene A with a GameObject "Cube" and its BoxCollider, both with GUIDs, saved.</summary>
+        /// <summary>
+        ///     Creates and saves scene A with the GameObject "Cube" and its BoxCollider, which both have a GUID.
+        /// </summary>
         private static Scene CreateOriginal(out GUID cubeGuid, out GUID colliderGuid)
         {
             Scene scene = CreateScene("A");
@@ -40,7 +45,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             Scene original = CreateOriginal(out GUID cubeGuid, out _);
             GUID merged = AddMergedGuid(original, FindRoot(original, "Cube"));
-            AddOrphan(GuidRegistryUtility.FindRegistry(original), Parse("60000000000000000000000000000001"));
+            AddOrphanEntry(GuidRegistryUtility.FindRegistry(original), ParseGuid("60000000000000000000000000000001"));
             Assert.IsTrue(EditorSceneManager.SaveScene(original));
 
             LogAssert.Expect(LogType.Log, new Regex(@"Cleared 4 GUID\(s\) from '.*B\.unity'"));
@@ -58,11 +63,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             LogAssert.NoUnexpectedReceived();
 
             GUID created = CreateGuid(cube);
-            Assert.AreEqual(GuidUtility.ComputeHash(cube, 0), created, "A GUID created in the copy hashes from the copy.");
+            Assert.AreEqual(GuidUtility.ComputeDeterministicGuid(cube, 0), created, "A GUID created in the copy hashes from the copy.");
             Assert.AreNotEqual(cubeGuid, created);
         }
 
-        /// <summary>Without calling the save directly: the Editor's own update saves the copy, focused or not.</summary>
+        /// <summary>
+        ///     The test doesn't save the copy itself, because the Editor should do that on its next update.
+        /// </summary>
         [UnityTest]
         public IEnumerator CopiedFile_OnOpen_IsSavedOnTheNextUpdate_AndStaysAsSaved()
         {
@@ -85,7 +92,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(copy.isDirty, "The saved copy was repaired again.");
         }
 
-        /// <summary>Restoring a scene setup sends no sceneOpened, as when the Editor reopens its last scenes.</summary>
+        /// <summary>
+        ///     Unity sends no sceneOpened event when it restores a scene setup, which also happens when the Editor
+        ///     reopens its last scenes.
+        /// </summary>
         [UnityTest]
         public IEnumerator CopiedFile_OpenedByRestoringASceneSetup_IsRepaired()
         {
@@ -103,7 +113,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(copy.isDirty);
         }
 
-        /// <summary>As a merge leaves a scene where both branches created the first GUID.</summary>
+        /// <summary>
+        ///     A scene can have two registries after a merge, if both branches created the first GUID of the scene.
+        /// </summary>
         [UnityTest]
         public IEnumerator SecondRegistry_IsFoldedIntoTheFirst()
         {
@@ -112,7 +124,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject inSecond = CreateGameObject(scene, "InSecond");
             GameObject neither = CreateGameObject(scene, "Neither");
             GUID firstGuid = CreateGuid(inFirst);
-            GUID secondGuid = Parse(MergedGuidText);
+            GUID secondGuid = ParseGuid(MergedGuidText);
             AddUnrepairedRegistry(scene, secondGuid, inSecond);
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
             Assert.AreEqual(2, CountRegistries(scene));
@@ -136,7 +148,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(3, GuidRegistryUtility.FindRegistry(scene).entries.Count);
         }
 
-        /// <summary>Adds a registry without the repair that would fold it into the scene's first.</summary>
+        /// <summary>
+        ///     Adds a registry without repairing it, because the repair would merge it into the scene's first registry.
+        /// </summary>
         private static void AddUnrepairedRegistry(Scene scene, GUID guid, GameObject target)
         {
             System.Func<GuidRegistry, bool> repair = GuidRegistry.EditorRepair;
@@ -147,7 +161,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 SceneManager.MoveGameObjectToScene(go, scene);
                 var registry = go.AddComponent<GuidRegistry>();
                 registry.sceneGuid = SceneGuidOf(scene);
-                AddRaw(registry, guid, target);
+                AddEntryUnchecked(registry, guid, target);
             }
             finally
             {
@@ -244,7 +258,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.IsEmpty(built, "The build kept the original's GUIDs.");
         }
 
-        /// <summary>Records the registry GUIDs a player build ends up with, after the copy check has run.</summary>
+        /// <summary>
+        ///     Records which GUIDs the registries in a player build have after copied scenes were cleared.
+        /// </summary>
         internal sealed class BuildRegistryRecorder : IProcessSceneWithReport
         {
             internal static List<string> Recorded;

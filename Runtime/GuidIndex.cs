@@ -4,9 +4,7 @@ using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference
 {
-    /// <summary>
-    ///     GUIDs to targets and targets to GUIDs, built from one registry's entries.
-    /// </summary>
+    /// <summary>Maps GUIDs to their targets and targets to their GUIDs.</summary>
     internal sealed class GuidIndex
     {
         private readonly Dictionary<GUID, Object> targets = new Dictionary<GUID, Object>();
@@ -20,11 +18,10 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Rebuilds the index from <paramref name="entries" />. Orphans are left out; a GUID listed twice keeps its
-        ///     first target.
+        ///     Rebuilds the index and returns how many entries have no valid GUID. Entries without a live target are
+        ///     left out, and a GUID that is listed twice keeps its first live target.
         /// </summary>
-        /// <returns>The number of entries that have no valid GUID.</returns>
-        internal int Build(IReadOnlyList<GuidRegistry.Entry> entries)
+        internal int RebuildFrom(IReadOnlyList<GuidRegistry.Entry> entries)
         {
             Clear();
             int invalid = 0;
@@ -48,15 +45,12 @@ namespace EmreeDev.UnityGuidReference
             return targets.ContainsKey(guid);
         }
 
-        internal bool TryResolve(GUID guid, out Object target)
+        internal bool TryGetTarget(GUID guid, out Object target)
         {
             return targets.TryGetValue(guid, out target);
         }
 
-        /// <summary>
-        ///     The GUIDs of the target with <paramref name="id" />, in the order they were added, or null.
-        /// </summary>
-        internal List<GUID> GetGuids(EntityId id)
+        internal List<GUID> GetGuidsForEntity(EntityId id)
         {
             return guids.TryGetValue(id, out List<GUID> found) ? found : null;
         }
@@ -74,10 +68,7 @@ namespace EmreeDev.UnityGuidReference
             list.Add(guid);
         }
 
-        /// <summary>
-        ///     Adds <paramref name="guid" /> for <paramref name="target" />, replacing any target it had.
-        /// </summary>
-        internal void Set(GUID guid, Object target)
+        internal void AddOrReplace(GUID guid, Object target)
         {
             Remove(guid);
             Add(guid, target);
@@ -104,11 +95,7 @@ namespace EmreeDev.UnityGuidReference
             return true;
         }
 
-        /// <summary>
-        ///     Removes the GUIDs whose target is destroyed.
-        /// </summary>
-        /// <returns>The number of GUIDs removed.</returns>
-        internal int RemoveDestroyed()
+        internal int RemoveDestroyedTargets()
         {
             List<GUID> destroyed = null;
             foreach (KeyValuePair<GUID, Object> pair in targets)
@@ -133,15 +120,17 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Whether <see cref="Build" /> would give the same GUIDs for the same C# objects. The entries are sorted.
+        ///     Checks whether <see cref="RebuildFrom" /> would produce the same index, without building it. This relies
+        ///     on the entries being sorted by GUID, so that entries with the same GUID are next to each other.
         /// </summary>
-        internal bool Matches(List<GuidRegistry.Entry> entries)
+        internal bool MatchesEntries(List<GuidRegistry.Entry> entries)
         {
             int live = 0;
             GUID last = default;
             foreach (GuidRegistry.Entry entry in entries)
             {
-                // Only the first live target of a repeated GUID counts.
+                // These are the entries that the index leaves out, because they have no live target or valid GUID, or
+                // repeat a GUID.
                 if (!entry.target || !GUID.TryParse(entry.guid, out GUID guid) || guid == last)
                 {
                     continue;

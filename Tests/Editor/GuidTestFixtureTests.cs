@@ -5,9 +5,7 @@ using UnityEngine.SceneManagement;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>
-    ///     Checks that the fixture helpers do what later tests rely on.
-    /// </summary>
+    /// <summary>Tests that the helpers in <see cref="GuidTestFixture" /> do what the other tests expect.</summary>
     public class GuidTestFixtureTests : GuidTestFixture
     {
         [Test]
@@ -67,7 +65,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject instance = InstantiatePrefab(asset, scene);
             Assert.AreEqual(scene, instance.scene);
 
-            // A prefab root's position is never applied or reverted, so the checks use the child.
+            // Unity never applies or reverts the position of a prefab's root, so the child is moved instead.
             Transform child = instance.transform.GetChild(0);
             child.localPosition = Vector3.one;
             ApplyInstance(instance);
@@ -77,7 +75,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             RevertInstance(instance);
             Assert.AreEqual(Vector3.one, child.localPosition);
 
-            Unpack(instance, PrefabUnpackMode.Completely);
+            UnpackInstance(instance, PrefabUnpackMode.Completely);
             Assert.IsFalse(PrefabUtility.IsPartOfPrefabInstance(instance));
             Assert.AreEqual(1, instance.transform.childCount);
         }

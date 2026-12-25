@@ -10,8 +10,8 @@ using UnityEngine.TestTools;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Builds the scenes the PlayMode tests load (see <see cref="RuntimeTestData" />) and adds them to the build
-    ///     settings.
+    ///     Creates the scenes that the Play Mode tests load, and adds them to the build settings. Their contents are
+    ///     described in <see cref="RuntimeTestData" />.
     /// </summary>
     public class RuntimeTestScenes : IPrebuildSetup, IPostBuildCleanup
     {
@@ -19,19 +19,19 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         public void Setup()
         {
-            Create();
+            CreateScenes();
             AddToBuildSettings();
         }
 
         public void Cleanup()
         {
             RemoveFromBuildSettings();
-            Delete();
+            DeleteScenes();
         }
 
-        internal static void Create()
+        internal static void CreateScenes()
         {
-            Delete();
+            DeleteScenes();
             AssetDatabase.CreateFolder("Assets", RuntimeTestData.Folder.Substring("Assets/".Length));
 
             if (!EditorSceneManager.SaveCurrentModifiedScenesIfUserWantsTo())
@@ -57,12 +57,12 @@ namespace EmreeDev.UnityGuidReference.Tests
             var orphanTarget = new GameObject("Orphan");
 
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            GuidRegistryUtility.Put(registry, RuntimeTestData.PlainGuid, plain);
-            GuidRegistryUtility.Put(registry, RuntimeTestData.ColliderGuid, collider);
-            GuidRegistryUtility.Put(registry, RuntimeTestData.InactiveGuid, inactive);
-            GuidRegistryUtility.Put(registry, RuntimeTestData.CrateGuid, crate);
-            GuidRegistryUtility.Put(registry, RuntimeTestData.LidGuid, lid);
-            GuidRegistryUtility.Put(registry, RuntimeTestData.OrphanGuid, orphanTarget);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.PlainGuid, plain);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.ColliderGuid, collider);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.InactiveGuid, inactive);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.CrateGuid, crate);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.LidGuid, lid);
+            GuidRegistryUtility.AddEntry(registry, RuntimeTestData.OrphanGuid, orphanTarget);
             Object.DestroyImmediate(orphanTarget);
 
             var holder = new GameObject(RuntimeTestData.HolderName).AddComponent<GuidReferenceHolder>();
@@ -95,13 +95,13 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             holder.array = new[] { new GuidReference(), new GuidReference() };
             holder.list = new List<GuidReference<BoxCollider>> { new GuidReference<BoxCollider>() };
-            GuidTestFixture.Assign(holder, "array.Array.data[0]", plain);
-            GuidTestFixture.Assign(holder, "array.Array.data[1]", crate.transform.GetChild(0).gameObject);
-            GuidTestFixture.Assign(holder, "list.Array.data[0]", collider);
+            GuidTestFixture.AssignReference(holder, "array.Array.data[0]", plain);
+            GuidTestFixture.AssignReference(holder, "array.Array.data[1]", crate.transform.GetChild(0).gameObject);
+            GuidTestFixture.AssignReference(holder, "list.Array.data[0]", collider);
             GuidTestFixture.DestroyRegistry(scene);
         }
 
-        internal static void Delete()
+        internal static void DeleteScenes()
         {
             if (AssetDatabase.IsValidFolder(RuntimeTestData.Folder))
             {

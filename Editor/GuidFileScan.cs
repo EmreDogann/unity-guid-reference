@@ -8,7 +8,10 @@ using UnityEngine;
 
 namespace EmreeDev.UnityGuidReference.Editor
 {
-    /// <summary>Reads files into an index on other threads, while the main thread goes on or waits.</summary>
+    /// <summary>
+    ///     Reads files into an index on other threads, so that the main thread only has to wait when it needs the
+    ///     result.
+    /// </summary>
     internal sealed class GuidFileScan
     {
         private const int MaxThreads = 8;
@@ -24,17 +27,17 @@ namespace EmreeDev.UnityGuidReference.Editor
             Index = index;
             foreach (string path in paths)
             {
-                Add(path);
+                QueueFile(path);
             }
         }
 
-        /// <summary>From 0 to 1.</summary>
+        /// <summary>Gets the progress of the scan as a value from 0 to 1.</summary>
         internal float Progress => Math.Max(0, 1 - _unread.Count / (float)Math.Max(1, _files.Count));
 
-        /// <summary>Whether <see cref="Finish" /> has nothing left to wait for.</summary>
+        /// <summary>Checks whether <see cref="WaitAndUpdateIndex" /> would return without waiting.</summary>
         internal bool IsDone => _threads.Count > 0 && _threads.TrueForAll(thread => thread.IsCompleted);
 
-        private void Add(string path)
+        private void QueueFile(string path)
         {
             if (!_files.TryGetValue(path, out ScannedFile file))
             {
@@ -45,25 +48,27 @@ namespace EmreeDev.UnityGuidReference.Editor
             _unread.Enqueue(file);
         }
 
-        /// <summary>Reads on this many threads from now on, or on as many as before if those were more.</summary>
-        internal void UseThreads(int count)
+        internal void EnsureThreadCount(int count)
         {
             while (_threads.Count < count)
             {
-                _threads.Add(Task.Run(ReadFiles));
+                _threads.Add(Task.Run(ReadQueuedFiles));
             }
         }
 
-        private void ReadFiles()
+        private void ReadQueuedFiles()
         {
             while (!_stopped && _unread.TryDequeue(out ScannedFile file))
             {
-                file.Read();
+                file.ReadIfChanged();
             }
         }
 
-        /// <summary>Follows an import. The changed files are read again, unless they're still as the scan read them.</summary>
-        internal void ReadAgain(string[] changed, string[] removed)
+        /// <summary>
+        ///     Queues files that Unity imported during the scan. Files that the scan has already read are only read
+        ///     again if they changed since then.
+        /// </summary>
+        internal void QueueChangedFiles(string[] changed, string[] removed)
         {
             foreach (string path in removed)
             {
@@ -72,40 +77,43 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             foreach (string path in changed)
             {
-                Add(path);
+                QueueFile(path);
             }
 
-            // One more, because the others may just be ending.
+            // The running threads may be about to finish because the queue was empty, so another thread is started for
+            // the new files.
             if (_threads.Count > 0)
             {
-                _threads.Add(Task.Run(ReadFiles));
+                _threads.Add(Task.Run(ReadQueuedFiles));
             }
         }
 
-        /// <summary>Waits for the files that are left, on more threads, and adds all of them to the index.</summary>
-        /// <returns>Whether the index changed.</returns>
-        internal bool Finish()
+        /// <summary>
+        ///     Reads the remaining files on more threads, waits for them, and adds the results to the index. Returns
+        ///     whether the index changed.
+        /// </summary>
+        internal bool WaitAndUpdateIndex()
         {
-            UseThreads(Math.Min(MaxThreads, _unread.Count));
-            Wait();
+            EnsureThreadCount(Math.Min(MaxThreads, _unread.Count));
+            WaitWithProgressBar();
 
             bool updated = false;
             foreach (KeyValuePair<string, ScannedFile> file in _files)
             {
-                updated |= Index.Set(file.Key, file.Value.Guids);
+                updated |= Index.SetFile(file.Key, file.Value.Guids);
             }
 
             return updated;
         }
 
-        private void Wait()
+        private void WaitWithProgressBar()
         {
-            const int patience = 200;
+            const int millisecondsBeforeProgressBar = 200;
             Task[] threads = _threads.ToArray();
             bool isShown = false;
             try
             {
-                while (!Task.WaitAll(threads, patience))
+                while (!Task.WaitAll(threads, millisecondsBeforeProgressBar))
                 {
                     isShown = true;
                     EditorUtility.DisplayProgressBar("GUID References", "Looking for references in the project's files", Progress);
@@ -113,7 +121,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
             finally
             {
-                // It could be Unity's own.
+                // The progress bar is only cleared if it was shown here, because Unity may be showing one of its own.
                 if (isShown)
                 {
                     EditorUtility.ClearProgressBar();
@@ -121,8 +129,11 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
-        /// <summary>Gives up, and waits until no file is open.</summary>
-        internal void Stop()
+        /// <summary>
+        ///     Stops without reading the remaining files, and waits until the threads have closed the files that they
+        ///     were reading.
+        /// </summary>
+        internal void CancelAndWait()
         {
             _stopped = true;
             Task.WaitAll(_threads.ToArray());
@@ -133,26 +144,26 @@ namespace EmreeDev.UnityGuidReference.Editor
             private readonly string _path;
             private readonly string _filePath;
 
-            // From just before it was read, so that a change in the meantime is noticed.
+            // This is the file's write time from just before it was read, so that a change during the read is noticed.
             private DateTime _written;
 
-            /// <param name="known">What it held before, which stays if it can't be read.</param>
+            /// <param name="known">The result of an earlier read, which is kept if the file can't be read now.</param>
             internal ScannedFile(string path, FileGuids known)
             {
                 _path = path;
                 Guids = known;
 
-                // Only a package's files aren't at their asset path, and asking for all of them is slow.
+                // Only files in packages have a path on disk that differs from their asset path. It isn't looked up for
+                // the other files, because that is slow.
                 _filePath = path.StartsWith("Packages/", StringComparison.Ordinal) ? FileUtil.GetPhysicalPath(path) : path;
             }
 
-            /// <summary>Null if the file is gone.</summary>
+            /// <summary>This is null if the file doesn't exist.</summary>
             internal FileGuids Guids { get; private set; }
 
-            /// <summary>Reads the file if it changed since the last time. On any thread.</summary>
-            internal void Read()
+            internal void ReadIfChanged()
             {
-                // It can be in the queue twice.
+                // The same file can be in the queue twice, so two threads may try to read it at the same time.
                 lock (this)
                 {
                     try
@@ -161,7 +172,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                         if (written != _written)
                         {
                             _written = default;
-                            Guids = GuidFileReader.Read(_filePath);
+                            Guids = GuidFileReader.ReadGuids(_filePath);
                             _written = written;
                         }
                     }

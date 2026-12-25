@@ -4,8 +4,8 @@ using UnityEditor;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Makes everything recorded inside a <c>using</c> block one named Undo step:
-    ///     <c>using (new UndoGroup("Create GUID")) { … }</c>. Groups can nest.
+    ///     Combines everything that is recorded inside a <c>using</c> block into one Undo step with the given name.
+    ///     Groups can be nested.
     /// </summary>
     internal readonly struct UndoGroup : IDisposable
     {
@@ -22,7 +22,8 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         public void Dispose()
         {
-            // Nested groups start groups of their own, so name the current one again before merging them all.
+            // Nested groups change the name of the current Undo group, so the name is set again before all of them are
+            // merged.
             Undo.SetCurrentGroupName(_name);
             Undo.CollapseUndoOperations(_group);
         }

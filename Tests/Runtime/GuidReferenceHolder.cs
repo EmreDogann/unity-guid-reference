@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>Holds every kind of GUID reference field, for the drawer, copy and Play Mode tests.</summary>
+    /// <summary>Has a field for every kind of GUID reference that the tests need.</summary>
     public class GuidReferenceHolder : MonoBehaviour
     {
         public GuidReference gameObjectRef = new GuidReference();

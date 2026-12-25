@@ -5,24 +5,25 @@ using UnityEngine;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Warns after a delete or Remove Component leaves GUIDs orphaned, and offers to undo it (design rule 12).
+    ///     Warns when deleting objects or components leaves GUIDs without a target, and offers to undo the deletion.
     /// </summary>
     internal static class GuidDeleteWarning
     {
         internal const string Title = "GUIDs orphaned";
 
-        /// <summary>Replaces the dialog in tests: given the count, returns true to undo. Null shows the dialog.</summary>
+        /// <summary>
+        ///     Replaces the dialog in tests. It gets the number of orphaned GUIDs, and returns true to undo the
+        ///     deletion.
+        /// </summary>
         internal static Func<int, bool> Ask;
 
-        private static readonly EditorDeferred Deferred = new EditorDeferred(ShowPending);
+        private static readonly EditorDeferred DeferredWarning = new EditorDeferred(ShowQueuedWarning);
 
-        // Orphaned since the last warning, shown on the next update.
-        private static int _pending;
+        private static int _orphanedSinceLastWarning;
 
-        // The Undo group of the delete.
-        private static int _group;
+        private static int _deleteUndoGroup;
 
-        internal static string GetMessage(int count)
+        internal static string GetOrphanedMessage(int count)
         {
             return count == 1
                 ? "1 GUID is now orphaned. References to it won't resolve."
@@ -30,33 +31,33 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Warns about <paramref name="count" /> orphaned GUIDs on the next update, outside the change event.
+        ///     Shows the warning on the next Editor update, so that the dialog and the undo don't run inside Unity's
+        ///     change event.
         /// </summary>
-        internal static void Warn(int count)
+        internal static void QueueWarning(int count)
         {
             if (count <= 0)
             {
                 return;
             }
 
-            _pending += count;
-            _group = Undo.GetCurrentGroup();
-            Deferred.Request();
+            _orphanedSinceLastWarning += count;
+            _deleteUndoGroup = Undo.GetCurrentGroup();
+            DeferredWarning.Request();
         }
 
-        /// <summary>Drops a warning that hasn't been shown yet.</summary>
-        internal static void Discard()
+        internal static void DiscardQueuedWarning()
         {
-            Deferred.Cancel();
-            _pending = 0;
+            DeferredWarning.Cancel();
+            _orphanedSinceLastWarning = 0;
         }
 
-        private static void ShowPending()
+        private static void ShowQueuedWarning()
         {
-            int count = _pending;
-            _pending = 0;
-            bool isLastAction = Undo.GetCurrentGroup() == _group;
-            if (!(Ask?.Invoke(count) ?? ShowDialog(count)))
+            int count = _orphanedSinceLastWarning;
+            _orphanedSinceLastWarning = 0;
+            bool isLastAction = Undo.GetCurrentGroup() == _deleteUndoGroup;
+            if (!(Ask?.Invoke(count) ?? ShowUndoDialog(count)))
             {
                 return;
             }
@@ -71,10 +72,11 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
-        // Undo is the default button, so Escape and closing the dialog keep the delete.
-        private static bool ShowDialog(int count)
+        // "Undo" is passed as the dialog's OK button and "OK" as its Cancel button, so that pressing Escape or closing
+        // the dialog keeps the deletion.
+        private static bool ShowUndoDialog(int count)
         {
-            return EditorUtility.DisplayDialog(Title, GetMessage(count), "Undo", "OK");
+            return EditorUtility.DisplayDialog(Title, GetOrphanedMessage(count), "Undo", "OK");
         }
     }
 }

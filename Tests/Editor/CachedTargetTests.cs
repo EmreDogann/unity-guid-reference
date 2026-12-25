@@ -11,7 +11,7 @@ using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>The line a reference stores, and finding it in a file.</summary>
+    /// <summary>Tests the line that a reference stores about its target, and how it is found in files.</summary>
     public class CachedTargetTests : GuidTestFixture
     {
         private const string Guid = "a0000000000000000000000000000001";
@@ -27,16 +27,16 @@ namespace EmreeDev.UnityGuidReference.Tests
             File.Delete(_file);
         }
 
-        private FileGuids Read(string content, int bufferSize = GuidFileReader.BufferSize)
+        private FileGuids WriteAndReadGuids(string content, int bufferSize = GuidFileReader.BufferSize)
         {
             File.WriteAllText(_file, content);
-            return GuidFileReader.Read(_file, bufferSize);
+            return GuidFileReader.ReadGuids(_file, bufferSize);
         }
 
         [Test]
         public void Line_KeepsEveryField()
         {
-            Assert.IsTrue(CachedTarget.TryParse(Line, out CachedTarget target));
+            Assert.IsTrue(CachedTarget.TryParseReferenceLine(Line, out CachedTarget target));
 
             Assert.AreEqual(Guid, target.Guid.ToString());
             Assert.AreEqual(SceneGuid, target.Scene.ToString());
@@ -57,31 +57,33 @@ namespace EmreeDev.UnityGuidReference.Tests
         [TestCase(EntryLine, Description = "An entry isn't a reference")]
         public void OtherText_IsNotATarget(string text)
         {
-            Assert.IsFalse(CachedTarget.TryParse(text, out _));
+            Assert.IsFalse(CachedTarget.TryParseReferenceLine(text, out _));
         }
 
         [Test]
-        public void Describe_GivesTheTargetsSceneFileIdAndType()
+        public void ReferenceLine_HoldsTheTargetsSceneFileIdAndType()
         {
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
             var collider = go.AddComponent<BoxCollider>();
             var holder = go.AddComponent<GuidReferenceHolder>();
-            GUID guid = Parse(Guid);
+            GUID guid = ParseGuid(Guid);
 
             foreach (Object obj in new Object[] { go, collider, holder })
             {
-                Assert.IsTrue(CachedTarget.TryParse(CachedTarget.Describe(guid, obj), out CachedTarget target), obj.GetType().Name);
+                Assert.IsTrue(CachedTarget.TryParseReferenceLine(CachedTarget.FormatReferenceLine(guid, obj), out CachedTarget target), obj.GetType().Name);
                 Assert.AreEqual(guid, target.Guid);
                 Assert.AreEqual(AssetDatabase.GUIDFromAssetPath(scene.path), target.Scene);
-                Assert.AreEqual(GuidUtility.ComputeHash(obj, 0), GuidHash.Compute(target.Scene, target.FileId, 0));
+                Assert.AreEqual(GuidUtility.ComputeDeterministicGuid(obj, 0), GuidHash.ComputeGuid(target.Scene, target.FileId, 0));
             }
 
-            Assert.AreEqual(CachedTarget.Describe(guid, go), CachedTarget.Describe(guid, go.transform), "A Transform stands for its GameObject.");
-            Assert.IsEmpty(CachedTarget.Describe(guid, CreatePrefabAsset(new GameObject("Prefab"), "Prefab")));
+            Assert.AreEqual(CachedTarget.FormatReferenceLine(guid, go), CachedTarget.FormatReferenceLine(guid, go.transform), "A Transform stands for its GameObject.");
+            Assert.IsEmpty(CachedTarget.FormatReferenceLine(guid, CreatePrefabAsset(new GameObject("Prefab"), "Prefab")));
         }
 
-        /// <summary>A script's asset GUID survives a class rename.</summary>
+        /// <summary>
+        ///     The type ID of a script is its asset GUID, because that stays the same when the class is renamed.
+        /// </summary>
         [Test]
         public void TypeId_IsTheScriptOfAMonoBehaviour_AndTheNameOfABuiltInType()
         {
@@ -98,30 +100,30 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void Reader_FindsLinesBetweenOtherText_EachOnce()
         {
             string other = Line.Replace("/12345678901234567890/", "/7/");
-            FileGuids file = Read($"guidref/ guidref/guidref/{Line}\n  value: {other}\n{Line}{EntryLine}guidref/entry/{SceneGuid}/x/ guidref/{Guid}");
+            FileGuids file = WriteAndReadGuids($"guidref/ guidref/guidref/{Line}\n  value: {other}\n{Line}{EntryLine}guidref/entry/{SceneGuid}/x/ guidref/{Guid}");
 
-            CachedTarget.TryParse(Line, out CachedTarget first);
-            CachedTarget.TryParse(other, out CachedTarget second);
+            CachedTarget.TryParseReferenceLine(Line, out CachedTarget first);
+            CachedTarget.TryParseReferenceLine(other, out CachedTarget second);
             CollectionAssert.AreEqual(new[] { first, second }, file.References);
-            CollectionAssert.AreEqual(new[] { Parse(Guid), Parse(SceneGuid) }, file.Registered);
+            CollectionAssert.AreEqual(new[] { ParseGuid(Guid), ParseGuid(SceneGuid) }, file.Registered);
         }
 
-        /// <summary>A line can start in one piece and end in the next.</summary>
+        /// <summary>Files are read in pieces, so a line can start in one piece and end in the next.</summary>
         [Test]
         public void Reader_FindsALine_WhereverThePiecesMeet()
         {
             const int size = 2 * GuidFileReader.MaxLineLength;
             for (int before = 0; before < 2 * size; before += 7)
             {
-                FileGuids file = Read(new string('g', before) + Line + EntryLine + new string('.', size), size);
+                FileGuids file = WriteAndReadGuids(new string('g', before) + Line + EntryLine + new string('.', size), size);
                 Assert.AreEqual(1, file.References.Length, $"{before} bytes before the line");
                 Assert.AreEqual(1, file.Registered.Length, $"{before} bytes before the line");
             }
 
-            Assert.IsTrue(Read("").IsEmpty);
+            Assert.IsTrue(WriteAndReadGuids("").IsEmpty);
         }
 
-        /// <summary>Projects that don't force text have binary scenes.</summary>
+        /// <summary>Scenes are saved as binary files in projects that don't force text.</summary>
         [Test]
         public void Reader_FindsTheSameInABinaryFile([Values] bool text)
         {
@@ -129,14 +131,14 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject target = CreateGameObject(scene, "Target");
             var holder = CreateGameObject(scene, "Holder").AddComponent<GuidReferenceHolder>();
             holder.array = new[] { new GuidReference(), new GuidReference() };
-            GUID guid = Assign(holder, "gameObjectRef", target);
-            Assign(holder, "array.Array.data[1]", target);
+            GUID guid = AssignReference(holder, "gameObjectRef", target);
+            AssignReference(holder, "array.Array.data[1]", target);
 
             InternalEditorUtility.SaveToSerializedFileAndForget(EditorUtility.CollectDeepHierarchy(scene.GetRootGameObjects()), _file, text);
             Assert.AreEqual(text, File.ReadAllText(_file, Encoding.ASCII).StartsWith("%YAML", StringComparison.Ordinal));
 
-            FileGuids file = GuidFileReader.Read(_file);
-            CachedTarget.TryParse(CachedTarget.Describe(guid, target), out CachedTarget expected);
+            FileGuids file = GuidFileReader.ReadGuids(_file);
+            CachedTarget.TryParseReferenceLine(CachedTarget.FormatReferenceLine(guid, target), out CachedTarget expected);
             CollectionAssert.AreEqual(new[] { expected }, file.References);
             CollectionAssert.AreEqual(new[] { expected.Guid }, file.Registered);
         }

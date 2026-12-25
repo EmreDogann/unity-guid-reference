@@ -10,15 +10,15 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     When a revert restores a child or component removed from a prefab instance, Unity creates a new object,
-    ///     and its registry entry is left an orphan. The restored object hashes to the orphan's GUID, so Create GUID
-    ///     takes the orphan back (design rule 2).
+    ///     Tests objects that were removed from a prefab instance and restored by a revert. Unity creates a new object
+    ///     for them, but its computed GUID is the same, so creating a GUID takes over the orphan that the old object
+    ///     left.
     /// </summary>
     public class RebindByHashTests : GuidTestFixture
     {
         /// <summary>
-        ///     An instance of "Crate" (BoxCollider) with a child "Lid" (SphereCollider) and a nested instance of
-        ///     "Handle" (CapsuleCollider), in a saved scene.
+        ///     Creates a saved scene with an instance of the prefab "Crate" (BoxCollider). It has a child "Lid"
+        ///     (SphereCollider) and a nested instance of the prefab "Handle" (CapsuleCollider).
         /// </summary>
         private static GameObject CreateCrateInstance(out Scene scene)
         {
@@ -44,7 +44,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             return instance;
         }
 
-        private static void Remove(Object target)
+        private static void DeleteWithUndo(Object target)
         {
             Undo.IncrementCurrentGroup();
             Undo.DestroyObjectImmediate(target);
@@ -54,7 +54,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             Assert.IsTrue(restored, $"The revert didn't restore the {what}.");
             Assert.IsFalse(GetEntry(scene, orphanGuid).target, $"The {what}'s entry should be an orphan.");
-            Assert.AreEqual(orphanGuid, GuidUtility.ComputeHash(restored, 0),
+            Assert.AreEqual(orphanGuid, GuidUtility.ComputeDeterministicGuid(restored, 0),
                 $"The restored {what} doesn't hash to its orphan's GUID.");
         }
 
@@ -65,7 +65,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject handle = instance.transform.Find("Handle").gameObject;
             GUID guid = CreateGuid(handle.GetComponent<CapsuleCollider>());
 
-            Remove(handle.GetComponent<CapsuleCollider>());
+            DeleteWithUndo(handle.GetComponent<CapsuleCollider>());
             PrefabUtility.GetRemovedComponents(instance).Single().Revert();
 
             AssertRestoredHashesToOrphan(scene, guid, handle.GetComponent<CapsuleCollider>(), "nested component");
@@ -78,8 +78,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID colliderGuid = CreateGuid(instance.GetComponent<BoxCollider>());
             GUID lidGuid = CreateGuid(instance.transform.Find("Lid").gameObject);
 
-            Remove(instance.GetComponent<BoxCollider>());
-            Remove(instance.transform.Find("Lid").gameObject);
+            DeleteWithUndo(instance.GetComponent<BoxCollider>());
+            DeleteWithUndo(instance.transform.Find("Lid").gameObject);
             RevertInstance(instance);
 
             AssertRestoredHashesToOrphan(scene, colliderGuid, instance.GetComponent<BoxCollider>(), "component");
@@ -87,8 +87,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
-        ///     The orphan doesn't come back by itself once the scene is saved and reopened after the revert, so the
-        ///     restored object needs Create GUID.
+        ///     The entry stays an orphan after the revert, even if the scene is saved and reopened. The restored object
+        ///     only gets its GUID back when one is created for it.
         /// </summary>
         [Test]
         public void RemovalSavedAndReopened_ThenReverted_HashesToItsOrphansGuid_AndStaysAnOrphan()
@@ -96,7 +96,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject instance = CreateCrateInstance(out Scene scene);
             GUID guid = CreateGuid(instance.GetComponent<BoxCollider>());
 
-            Remove(instance.GetComponent<BoxCollider>());
+            DeleteWithUndo(instance.GetComponent<BoxCollider>());
             scene = SaveAndReopen(scene);
             instance = FindRoot(scene, "Crate");
             PrefabUtility.GetRemovedComponents(instance).Single().Revert();
@@ -114,7 +114,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject instance = CreateCrateInstance(out Scene scene);
             GUID guid = CreateGuid(instance.GetComponent<BoxCollider>());
             int count = GuidRegistryUtility.FindRegistry(scene).entries.Count;
-            Remove(instance.GetComponent<BoxCollider>());
+            DeleteWithUndo(instance.GetComponent<BoxCollider>());
             PrefabUtility.GetRemovedComponents(instance).Single().Revert();
             BoxCollider restored = instance.GetComponent<BoxCollider>();
             AssertRestoredHashesToOrphan(scene, guid, restored, "component");
@@ -133,7 +133,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject lid = instance.transform.Find("Lid").gameObject;
             GUID lidGuid = CreateGuid(lid);
             GUID colliderGuid = CreateGuid(lid.GetComponent<SphereCollider>());
-            Remove(lid);
+            DeleteWithUndo(lid);
             PrefabUtility.GetRemovedGameObjects(instance).Single().Revert();
             Transform restoredTransform = instance.transform.Find("Lid");
             Assert.IsNotNull(restoredTransform, "The revert didn't restore the child.");

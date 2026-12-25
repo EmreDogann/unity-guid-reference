@@ -6,7 +6,8 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference
 {
     /// <summary>
-    ///     The GUIDs of one scene. Each scene holds at most one registry, on a hidden root GameObject.
+    ///     Stores the GUIDs of the objects in one scene. Each scene has at most one registry, which is on a hidden root
+    ///     GameObject.
     /// </summary>
     [AddComponentMenu("")]
     [ExecuteAlways]
@@ -14,29 +15,31 @@ namespace EmreeDev.UnityGuidReference
     [DefaultExecutionOrder(int.MinValue)]
     internal sealed class GuidRegistry : MonoBehaviour
     {
-        /// <summary>The name of the hidden root GameObject that holds a scene's registry.</summary>
         internal const string ObjectName = "GuidRegistry";
 
-        /// <summary>Sorted by <see cref="Entry.guid" />, ordinal.</summary>
+        /// <summary>
+        ///     The entries are always sorted by GUID in ordinal order, because they are found with a binary search.
+        /// </summary>
         [SerializeField]
         internal List<Entry> entries = new List<Entry>();
 
 #if UNITY_EDITOR
         /// <summary>
-        ///     The asset GUID of the scene this registry belongs to.
+        ///     This is the asset GUID of the scene that the registry belongs to. If it differs from the asset GUID of
+        ///     the scene that the registry is in, that scene is a copy.
         /// </summary>
         [SerializeField]
         internal string sceneGuid;
 
         /// <summary>
-        ///     Repairs a registry before the lookup adds it. Returns false if it shouldn't be added.
+        ///     Repairs a registry before it is added to the lookup, and returns false if it must not be added.
         /// </summary>
         internal static Func<GuidRegistry, bool> EditorRepair;
 #endif
 
         /// <summary>
-        ///     The GUIDs this registry resolves, built from <see cref="entries" /> when <see cref="GuidLookup" /> adds or
-        ///     refreshes it.
+        ///     The index is built from <see cref="entries" /> whenever <see cref="GuidLookup" /> adds or refreshes the
+        ///     registry.
         /// </summary>
         [NonSerialized]
         internal readonly GuidIndex Index = new GuidIndex();
@@ -45,25 +48,26 @@ namespace EmreeDev.UnityGuidReference
         {
             if (Application.isPlaying)
             {
-                Register();
+                AddToLookup();
             }
         }
 
 #if UNITY_EDITOR
         private void OnEnable()
         {
-            // A player build opens its scenes in the Editor, and preview scenes aren't the user's scenes.
+            // Player builds open their scenes in the Editor, and preview scenes are only used by Editor tools. The
+            // registries in these scenes must not be added to the lookup.
             if (Application.isPlaying || UnityEditor.BuildPipeline.isBuildingPlayer ||
                 UnityEditor.SceneManagement.EditorSceneManager.IsPreviewScene(gameObject.scene))
             {
                 return;
             }
 
-            Register();
+            AddToLookup();
         }
 #endif
 
-        private void Register()
+        private void AddToLookup()
         {
 #if UNITY_EDITOR
             if (EditorRepair != null && !EditorRepair(this))
@@ -82,14 +86,20 @@ namespace EmreeDev.UnityGuidReference
         [Serializable]
         internal struct Entry
         {
-            /// <summary>The GUID as 32 lowercase hex characters (<see cref="GUID.ToString" />).</summary>
+            /// <summary>
+            ///     The GUID is stored as 32 lowercase hex characters, which is what <see cref="GUID.ToString" />
+            ///     returns.
+            /// </summary>
             public string guid;
 
-            /// <summary>The GameObject or component. Null when the target is gone (orphan).</summary>
+            /// <summary>
+            ///     This is the GameObject or component that has the GUID. It is null if the object no longer exists,
+            ///     which makes the entry an orphan.
+            /// </summary>
             public Object target;
 
 #if UNITY_EDITOR
-            /// <summary>The line the Editor's CachedTarget writes.</summary>
+            /// <summary>This text describes the target, and is written by <c>CachedTarget</c> in the Editor.</summary>
             public string cachedTarget;
 #endif
         }

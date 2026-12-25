@@ -10,11 +10,12 @@ namespace EmreeDev.UnityGuidReference
     public static class GuidManager
     {
         /// <summary>
-        ///     The GameObject or component registered for <paramref name="guid" />, or null.
+        ///     Returns the GameObject or component that is registered for <paramref name="guid" />, or null if there is
+        ///     none.
         /// </summary>
         public static Object ResolveGuid(GUID guid)
         {
-            return GuidLookup.Resolve(guid, typeof(Object));
+            return GuidLookup.ResolveAs(guid, typeof(Object));
         }
 
         /// <summary>
@@ -27,16 +28,16 @@ namespace EmreeDev.UnityGuidReference
         /// </remarks>
         public static Object ResolveGuid(GUID guid, Action onUnregistered)
         {
-            return GuidLookup.Resolve(guid, typeof(Object), onUnregistered);
+            return GuidLookup.ResolveAs(guid, typeof(Object), onUnregistered);
         }
 
         /// <summary>
-        ///     The object registered for <paramref name="guid" /> as a <typeparamref name="T" />, or null if it isn't
-        ///     registered or is something else.
+        ///     Returns the object that is registered for <paramref name="guid" /> as a <typeparamref name="T" />, or
+        ///     null if there is none or if it has another type.
         /// </summary>
         public static T ResolveGuid<T>(GUID guid) where T : Object
         {
-            return (T)GuidLookup.Resolve(guid, typeof(T));
+            return (T)GuidLookup.ResolveAs(guid, typeof(T));
         }
 
         /// <summary>
@@ -50,15 +51,16 @@ namespace EmreeDev.UnityGuidReference
         /// </remarks>
         public static T ResolveGuid<T>(GUID guid, Action onUnregistered) where T : Object
         {
-            return (T)GuidLookup.Resolve(guid, typeof(T), onUnregistered);
+            return (T)GuidLookup.ResolveAs(guid, typeof(T), onUnregistered);
         }
 
         /// <summary>
-        ///     The object registered for <paramref name="guid" /> if it is a <paramref name="type" />, otherwise null.
+        ///     Returns the object that is registered for <paramref name="guid" /> if it is a <paramref name="type" />,
+        ///     and null otherwise.
         /// </summary>
         public static Object ResolveGuid(GUID guid, Type type)
         {
-            return GuidLookup.Resolve(guid, type);
+            return GuidLookup.ResolveAs(guid, type);
         }
 
         /// <summary>
@@ -67,7 +69,7 @@ namespace EmreeDev.UnityGuidReference
         /// </summary>
         public static Object ResolveGuid(GUID guid, Type type, Action onUnregistered)
         {
-            return GuidLookup.Resolve(guid, type, onUnregistered);
+            return GuidLookup.ResolveAs(guid, type, onUnregistered);
         }
 
         /// <summary>
@@ -78,31 +80,32 @@ namespace EmreeDev.UnityGuidReference
             GuidLookup.RemoveUnregisteredCallback(guid, onUnregistered);
         }
 
-        /// <summary>
-        ///     Whether <paramref name="guid" /> is registered.
-        /// </summary>
+        /// <summary>Checks whether <paramref name="guid" /> is registered.</summary>
         public static bool IsRegistered(GUID guid)
         {
             return GuidLookup.TryResolve(guid, out _);
         }
 
         /// <summary>
-        ///     The main GUID of a GameObject or component. A Transform stands for its GameObject.
+        ///     Finds the main GUID of a GameObject or component. A Transform shares the GUID of its GameObject.
         /// </summary>
-        /// <returns>False if no GUID resolves to <paramref name="target" />, as when nothing references it.</returns>
+        /// <returns>
+        ///     False if no GUID resolves to <paramref name="target" />, for example because nothing references it.
+        /// </returns>
         public static bool TryGetGuid(Object target, out GUID guid)
         {
             return GuidLookup.TryGetMainGuid(target, out guid);
         }
 
         /// <summary>
-        ///     Registers <paramref name="target" /> for a known <paramref name="guid" />, such as one read from a save
-        ///     file. It lasts until the target is destroyed and a scene unloads. Play Mode and players only.
+        ///     Registers <paramref name="target" /> for a known <paramref name="guid" />, such as one that was read
+        ///     from a save file. The GUID stays registered until a scene unloads after the target was destroyed.
         /// </summary>
-        /// <returns>False if the GUID already stands for another live object.</returns>
+        /// <returns>False if the GUID already belongs to another live object.</returns>
         /// <exception cref="ArgumentException">
         ///     The GUID is empty, or the target isn't a GameObject or component in a scene.
         /// </exception>
+        /// <exception cref="InvalidOperationException">The method was called in Edit Mode.</exception>
         public static bool Register(GUID guid, Object target)
         {
             if (guid == default)
@@ -110,43 +113,48 @@ namespace EmreeDev.UnityGuidReference
                 throw new ArgumentException("The GUID is empty.", nameof(guid));
             }
 
-            Object guidTarget = GetSceneGuidTarget(target);
-            RequirePlayMode();
-            return GuidLookup.TryRegister(guid, guidTarget);
+            Object guidTarget = GetGuidTargetOrThrow(target);
+            ThrowIfNotPlaying();
+            return GuidLookup.TryRegisterRuntimeGuid(guid, guidTarget);
         }
 
         /// <summary>
-        ///     Gives <paramref name="target" />, such as a spawned object, a new random GUID. A target that already has
-        ///     a GUID returns its main one. Play Mode and players only.
+        ///     Registers <paramref name="target" />, such as a spawned object, for a new random GUID and returns that
+        ///     GUID. If the target already has a GUID, its main GUID is returned instead.
         /// </summary>
         /// <exception cref="ArgumentException">The target isn't a GameObject or component in a scene.</exception>
+        /// <exception cref="InvalidOperationException">The method was called in Edit Mode.</exception>
         public static GUID Register(Object target)
         {
-            Object guidTarget = GetSceneGuidTarget(target);
-            RequirePlayMode();
+            Object guidTarget = GetGuidTargetOrThrow(target);
+            ThrowIfNotPlaying();
             if (GuidLookup.TryGetMainGuid(guidTarget, out GUID guid))
             {
                 return guid;
             }
 
-            guid = GuidLookup.NewGuid();
-            GuidLookup.TryRegister(guid, guidTarget);
+            guid = GuidLookup.GenerateUnusedGuid();
+            GuidLookup.TryRegisterRuntimeGuid(guid, guidTarget);
             return guid;
         }
 
         /// <summary>
         ///     Removes a GUID that <see cref="Register(GUID, Object)" /> added, or that an object kept when its scene
-        ///     unloaded. Scene GUIDs go with their scene. Play Mode and players only.
+        ///     was unloaded. The GUIDs in the registry of a loaded scene can't be removed this way.
         /// </summary>
-        /// <returns>False if the GUID wasn't registered from code or kept.</returns>
+        /// <returns>False if the GUID wasn't registered from code or kept by an object.</returns>
+        /// <exception cref="InvalidOperationException">The method was called in Edit Mode.</exception>
         public static bool Unregister(GUID guid)
         {
-            RequirePlayMode();
-            return GuidLookup.Unregister(guid);
+            ThrowIfNotPlaying();
+            return GuidLookup.UnregisterRuntimeGuid(guid);
         }
 
-        /// <summary>In Edit Mode, GUIDs are created in the Editor and saved in registries.</summary>
-        private static void RequirePlayMode()
+        /// <summary>
+        ///     In Edit Mode, the Editor creates the GUIDs and saves them with their scene, so code must not register
+        ///     its own.
+        /// </summary>
+        private static void ThrowIfNotPlaying()
         {
             if (!Application.isPlaying)
             {
@@ -155,14 +163,14 @@ namespace EmreeDev.UnityGuidReference
             }
         }
 
-        private static Object GetSceneGuidTarget(Object target)
+        private static Object GetGuidTargetOrThrow(Object target)
         {
             if (target is null)
             {
                 throw new ArgumentNullException(nameof(target));
             }
 
-            if (!SceneObjects.GetGuidTarget(target, out Object guidTarget, out GameObject go))
+            if (!SceneObjects.TryGetGuidTarget(target, out Object guidTarget, out GameObject go))
             {
                 throw new ArgumentException("Only live GameObjects and components can have GUIDs.", nameof(target));
             }

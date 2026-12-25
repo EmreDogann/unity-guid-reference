@@ -14,7 +14,10 @@ using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>The list of targets that each scene's import depends on, and the entries that a build's scenes get.</summary>
+    /// <summary>
+    ///     Tests that a scene is imported again when the references to its objects change, and that its registry
+    ///     entries are added in a build.
+    /// </summary>
     public class SceneBuildDependenciesTests : GuidTestFixture
     {
         private Scene _owner;
@@ -27,7 +30,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             _owner = CreateScene("Owner");
 
-            // Unity gives a new scene the GUID of an earlier one at the same path, and its list would still be declared.
+            // Unity gives a new scene the same asset GUID as an earlier one at the same path. A new path makes sure
+            // that the scene has no dependency yet.
             _targets = CreateScene("Targets" + GUID.Generate(), true);
             _cube = CreateGameObject(_targets, "Cube");
             _cube.AddComponent<BoxCollider>();
@@ -43,15 +47,18 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
         }
 
-        /// <summary>Unity crashes if a scene is imported while the last open one closes.</summary>
+        /// <summary>
+        ///     Unity crashes if a scene is imported while the last open scene closes, so the import has to wait for the
+        ///     next update.
+        /// </summary>
         [UnityTest]
         public IEnumerator OpenScene_IsImportedAgain_OnceItCloses([Values] bool closeAll)
         {
             string path = _targets.path;
             string ownerPath = _owner.path;
-            SaveReference("A", _cube);
+            SaveReferenceAsset("A", _cube);
             yield return WaitForUpdate();
-            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDeclared(_targetsGuid), "An open scene was imported again.");
+            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDependencyHash(_targetsGuid), "An open scene was imported again.");
             Hash128 before = AssetDatabase.GetAssetDependencyHash(path);
             Hash128 ownerBefore = AssetDatabase.GetAssetDependencyHash(ownerPath);
             string file = File.ReadAllText(path);
@@ -65,9 +72,9 @@ namespace EmreeDev.UnityGuidReference.Tests
                 CloseScene(_targets);
             }
 
-            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDeclared(_targetsGuid), "Imported while the scene closed.");
+            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDependencyHash(_targetsGuid), "Imported while the scene closed.");
             yield return WaitForUpdate();
-            Assert.IsTrue(SceneBuildDependencies.DependsOnList(_targetsGuid));
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
             Assert.AreNotEqual(before, AssetDatabase.GetAssetDependencyHash(path));
             Assert.AreEqual(file, File.ReadAllText(path), "The scene's file was changed.");
             Assert.AreEqual(ownerBefore, AssetDatabase.GetAssetDependencyHash(ownerPath), "A scene that nothing references was imported again.");
@@ -77,136 +84,145 @@ namespace EmreeDev.UnityGuidReference.Tests
         public IEnumerator ClosedScene_FollowsItsReferences()
         {
             string path = _targets.path;
-            SaveReference("A", _cube);
-            SaveReference("B", _cube);
+            SaveReferenceAsset("A", _cube);
+            SaveReferenceAsset("B", _cube);
             Hash128 unreferenced = AssetDatabase.GetAssetDependencyHash(path);
             CloseScene(_targets);
             yield return WaitForUpdate();
-            Hash128 withCube = SceneBuildDependencies.GetDeclared(_targetsGuid);
+            Hash128 withCube = SceneBuildDependencies.GetDependencyHash(_targetsGuid);
             Assert.AreNotEqual(default(Hash128), withCube);
 
             Assert.IsTrue(AssetDatabase.DeleteAsset(AssetPath("B")));
             yield return WaitForUpdate();
-            Assert.AreEqual(withCube, SceneBuildDependencies.GetDeclared(_targetsGuid), "Another file still has the same reference.");
+            Assert.AreEqual(withCube, SceneBuildDependencies.GetDependencyHash(_targetsGuid), "Another file still has the same reference.");
 
-            // As version control brings a file.
+            // The new file is written outside of Unity, just like version control does.
             File.WriteAllText(AssetPath("C"), File.ReadAllText(AssetPath("A")).Replace("/UnityEngine.GameObject/", "/UnityEngine.Light/"));
             AssetDatabase.Refresh();
             yield return WaitForUpdate();
-            Assert.AreNotEqual(withCube, SceneBuildDependencies.GetDeclared(_targetsGuid));
-            Assert.IsTrue(SceneBuildDependencies.DependsOnList(_targetsGuid));
+            Assert.AreNotEqual(withCube, SceneBuildDependencies.GetDependencyHash(_targetsGuid));
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
 
             Assert.IsTrue(AssetDatabase.DeleteAsset(AssetPath("C")));
             yield return WaitForUpdate();
-            Assert.AreEqual(withCube, SceneBuildDependencies.GetDeclared(_targetsGuid));
+            Assert.AreEqual(withCube, SceneBuildDependencies.GetDependencyHash(_targetsGuid));
 
             Assert.IsTrue(AssetDatabase.DeleteAsset(AssetPath("A")));
             yield return WaitForUpdate();
-            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDeclared(_targetsGuid));
-            Assert.IsFalse(SceneBuildDependencies.DependsOnList(_targetsGuid));
+            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDependencyHash(_targetsGuid));
+            Assert.IsFalse(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
             Assert.AreEqual(unreferenced, AssetDatabase.GetAssetDependencyHash(path), "The scene still differs from an unreferenced one.");
         }
 
         [UnityTest]
         public IEnumerator SceneWithOnlyItsOwnReferences_IsntImportedAgain()
         {
-            Assign(CreateGameObject(_targets, "Holder").AddComponent<GuidReferenceHolder>(), "gameObjectRef", _cube);
+            AssignReference(CreateGameObject(_targets, "Holder").AddComponent<GuidReferenceHolder>(), "gameObjectRef", _cube);
             Assert.IsTrue(EditorSceneManager.SaveScene(_targets));
             CollectionAssert.Contains(GuidReferenceIndex.Current.References.Select(target => target.Scene), _targetsGuid);
             CloseScene(_targets);
             yield return WaitForUpdate();
-            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDeclared(_targetsGuid));
-            Assert.IsFalse(SceneBuildDependencies.DependsOnList(_targetsGuid));
+            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDependencyHash(_targetsGuid));
+            Assert.IsFalse(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
         }
 
-        /// <summary>So that every machine gives a scene the same import hash.</summary>
+        /// <summary>
+        ///     Every machine has to compute the same hash for a scene, so the hash must not depend on which files have
+        ///     the references.
+        /// </summary>
         [Test]
-        public void List_DoesntDependOnTheFilesOrTheirOrder()
+        public void TargetsHash_DoesntDependOnTheFilesOrTheirOrder()
         {
-            GUID cube = SaveReference("A", _cube);
-            GUID collider = SaveReference("B", _cube.GetComponent<BoxCollider>());
+            GUID cube = SaveReferenceAsset("A", _cube);
+            GUID collider = SaveReferenceAsset("B", _cube.GetComponent<BoxCollider>());
             Assert.AreNotEqual(cube, collider);
-            SceneBuildDependencies.OnBuildStarts();
-            Hash128 inOrder = SceneBuildDependencies.GetDeclared(_targetsGuid);
+            SceneBuildDependencies.PrepareForBuild();
+            Hash128 inOrder = SceneBuildDependencies.GetDependencyHash(_targetsGuid);
 
             Assert.IsEmpty(AssetDatabase.MoveAsset(AssetPath("A"), AssetPath("Z")));
             Assert.IsTrue(AssetDatabase.CopyAsset(AssetPath("B"), AssetPath("Copy")));
-            SceneBuildDependencies.OnBuildStarts();
-            Assert.AreEqual(inOrder, SceneBuildDependencies.GetDeclared(_targetsGuid));
+            SceneBuildDependencies.PrepareForBuild();
+            Assert.AreEqual(inOrder, SceneBuildDependencies.GetDependencyHash(_targetsGuid));
         }
 
-        /// <summary>Unity takes back an old result when a branch switch brings back an old file.</summary>
+        /// <summary>
+        ///     After a branch switch restores an older scene file, Unity can reuse the import result that it still has
+        ///     for that file.
+        /// </summary>
         [UnityTest]
-        public IEnumerator ImportResultFromBeforeTheList_IsMadeAgain()
+        public IEnumerator ImportResultFromBeforeTheDependency_IsMadeAgain()
         {
             string path = _targets.path;
             byte[] old = File.ReadAllBytes(path);
-            SaveReference("A", _cube);
+            SaveReferenceAsset("A", _cube);
             CreateGameObject(_targets, "New");
             Assert.IsTrue(EditorSceneManager.SaveScene(_targets));
             CloseScene(_targets);
             yield return WaitForUpdate();
-            Assert.IsTrue(SceneBuildDependencies.DependsOnList(_targetsGuid));
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
 
             File.WriteAllBytes(path, old);
             AssetDatabase.Refresh();
             yield return WaitForUpdate();
-            Assert.IsTrue(SceneBuildDependencies.DependsOnList(_targetsGuid));
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
         }
 
-        /// <summary>The cache misses files that Unity imported without this package.</summary>
+        /// <summary>
+        ///     A cached index can be incomplete, because files that were imported while the package wasn't installed
+        ///     are missing from it.
+        /// </summary>
         [Test]
         public void ABuild_DoesntWaitForOpenScenes_OrTrustTheCache()
         {
             const string cache = "Library/GuidReferenceIndex.bin";
-            SaveReference("A", _cube);
-            GuidReferenceIndex.Current.Update(new string[0], new[] { AssetPath("A") });
-            GuidReferenceIndex.Current.Save(cache);
+            SaveReferenceAsset("A", _cube);
+            GuidReferenceIndex.Current.UpdateFiles(new string[0], new[] { AssetPath("A") });
+            GuidReferenceIndex.Current.SaveCache(cache);
             typeof(GuidReferenceIndex).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, null);
             CollectionAssert.DoesNotContain(GuidReferenceIndex.Current.Files.Keys, AssetPath("A"));
 
-            SceneBuildDependencies.OnBuildStarts();
+            SceneBuildDependencies.PrepareForBuild();
             CollectionAssert.Contains(GuidReferenceIndex.Current.Files.Keys, AssetPath("A"));
-            CollectionAssert.Contains(GuidReferenceIndex.Load(cache).Files.Keys, AssetPath("A"));
-            Assert.IsTrue(SceneBuildDependencies.DependsOnList(_targetsGuid));
+            CollectionAssert.Contains(GuidReferenceIndex.LoadCache(cache).Files.Keys, AssetPath("A"));
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
             Assert.IsTrue(_targets.isLoaded && !_targets.isDirty && _cube, "The open scene was loaded again.");
         }
 
         [Test]
         public void LaterBuilds_DontReadTheFilesAgain()
         {
-            SceneBuildDependencies.OnBuildStarts();
+            SceneBuildDependencies.PrepareForBuild();
             GuidReferenceIndex index = GuidReferenceIndex.Current;
-            SaveReference("A", _cube);
+            SaveReferenceAsset("A", _cube);
 
-            SceneBuildDependencies.OnBuildStarts();
+            SceneBuildDependencies.PrepareForBuild();
             Assert.AreSame(index, GuidReferenceIndex.Current);
-            Assert.IsTrue(SceneBuildDependencies.DependsOnList(_targetsGuid), "A reference saved in between was missed.");
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid), "A reference saved in between was missed.");
         }
 
         [Test]
         public void ABuild_DuringTheBackgroundScan_EndsIt()
         {
-            SaveReference("A", _cube);
-            GuidReferenceIndex.StartScan(0);
-            GuidFileScan scan = GuidReferenceIndex.Scan;
+            SaveReferenceAsset("A", _cube);
+            GuidReferenceIndex.StartBackgroundScan(0);
+            GuidFileScan scan = GuidReferenceIndex.BackgroundScan;
 
-            SceneBuildDependencies.OnBuildStarts();
-            Assert.IsNull(GuidReferenceIndex.Scan);
+            SceneBuildDependencies.PrepareForBuild();
+            Assert.IsNull(GuidReferenceIndex.BackgroundScan);
             Assert.AreSame(scan.Index, GuidReferenceIndex.Existing, "The files were read twice.");
-            Assert.IsTrue(SceneBuildDependencies.DependsOnList(_targetsGuid));
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
         }
 
         [UnityTest]
         public IEnumerator EndOfTheBackgroundScan_ImportsClosedScenes_OnTheNextUpdate()
         {
-            GuidReferenceIndex.StartScan(0);
-            SaveReference("A", _cube);
+            GuidReferenceIndex.StartBackgroundScan(0);
+            SaveReferenceAsset("A", _cube);
             CloseScene(_targets);
             Assert.IsNotNull(GuidReferenceIndex.Current);
-            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDeclared(_targetsGuid), "An import could run in the middle of a lookup.");
+            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDependencyHash(_targetsGuid), "An import could run in the middle of a lookup.");
             yield return WaitForUpdate();
-            Assert.IsTrue(SceneBuildDependencies.DependsOnList(_targetsGuid));
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
         }
 
         [Test]
@@ -221,17 +237,17 @@ namespace EmreeDev.UnityGuidReference.Tests
             var collider = _cube.GetComponent<BoxCollider>();
             var expected = new Dictionary<GUID, Object>
             {
-                { SaveReference("Cube", _cube), _cube },
-                { SaveReference("Collider", collider), collider },
-                { SaveReference("Lid", lid), lid }
+                { SaveReferenceAsset("Cube", _cube), _cube },
+                { SaveReferenceAsset("Collider", collider), collider },
+                { SaveReferenceAsset("Lid", lid), lid }
             };
 
             GUID listedGuid = AddMergedGuid(_targets, listed);
             expected.Add(listedGuid, listed);
             var holder = CreateGameObject(_owner, "Holder").AddComponent<GuidReferenceHolder>();
-            GUID unsavedGuid = Assign(holder, "gameObjectRef", unsaved);
+            GUID unsavedGuid = AssignReference(holder, "gameObjectRef", unsaved);
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(_targets);
-            GuidRegistryUtility.Remove(registry, unsavedGuid, unsaved);
+            GuidRegistryUtility.RemoveEntry(registry, unsavedGuid, unsaved);
 
             new GuidSceneRepair.SceneProcessor().OnProcessScene(_targets, default);
             Assert.AreSame(registry, GuidRegistryUtility.FindRegistry(_targets));
@@ -239,7 +255,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 registry.entries.Select(entry => entry.guid));
             foreach (GuidRegistry.Entry entry in registry.entries)
             {
-                Assert.AreSame(expected[Parse(entry.guid)], entry.target);
+                Assert.AreSame(expected[ParseGuid(entry.guid)], entry.target);
             }
         }
 
@@ -249,11 +265,11 @@ namespace EmreeDev.UnityGuidReference.Tests
             new GuidSceneRepair.SceneProcessor().OnProcessScene(_targets, default);
             Assert.IsNull(GuidRegistryUtility.FindRegistry(_targets), "Nothing references the scene.");
 
-            // The new collider takes over the fileID.
+            // The SphereCollider gets the fileID of the BoxCollider that was removed.
             Object.DestroyImmediate(_cube.GetComponent<BoxCollider>());
             var collider = Undo.AddComponent<BoxCollider>(_cube);
             Assert.IsTrue(EditorSceneManager.SaveScene(_targets));
-            SaveReference("A", collider);
+            SaveReferenceAsset("A", collider);
             Object.DestroyImmediate(collider);
             _cube.AddComponent<SphereCollider>();
             EditorSceneManager.MarkSceneDirty(_targets);

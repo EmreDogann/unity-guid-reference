@@ -5,8 +5,8 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference
 {
     /// <summary>
-    ///     A reference to a scene object by GUID, so it can point into another scene. Base of
-    ///     <see cref="GuidReference" /> and <see cref="GuidReference{T}" />.
+    ///     References a scene object by its GUID, so that the object can also be in another scene. This is the base
+    ///     class of <see cref="GuidReference" /> and <see cref="GuidReference{T}" />.
     /// </summary>
     [Serializable]
     public abstract class GuidReferenceBase
@@ -21,18 +21,20 @@ namespace EmreeDev.UnityGuidReference
         private string guid;
 
 #if UNITY_EDITOR
-        /// <summary>The line the Editor's CachedTarget writes.</summary>
+        /// <summary>This text describes the target, and is written by <c>CachedTarget</c> in the Editor.</summary>
         [SerializeField]
         private string cachedTarget;
 
-        /// <summary>The target as the field last showed it, for display while its scene isn't loaded.</summary>
+        /// <summary>
+        ///     This is the target's name as the Inspector last showed it, so that it can still be shown while the
+        ///     target's scene isn't loaded.
+        /// </summary>
         [SerializeField]
         private string cachedName;
 #else
         private const string cachedTarget = null;
 #endif
 
-        // The text that _guid was parsed from.
         [NonSerialized]
         private string _parsedText;
 
@@ -42,7 +44,8 @@ namespace EmreeDev.UnityGuidReference
         [NonSerialized]
         private Object _cached;
 
-        // GuidLookup.Version when _cached was looked up, or 0 if it wasn't.
+        // This is the value of GuidLookup.Version from when _cached was looked up, or 0 if it hasn't been looked up
+        // yet.
         [NonSerialized]
         private int _version;
 
@@ -55,12 +58,12 @@ namespace EmreeDev.UnityGuidReference
             Guid = guid;
         }
 
-        /// <summary>The referenced GUID, or default when the reference is empty.</summary>
+        /// <summary>Gets or sets the referenced GUID, which is default when the reference is empty.</summary>
         public GUID Guid
         {
             get
             {
-                Parse();
+                ParseGuidIfChanged();
                 return _guid;
             }
             set
@@ -69,7 +72,7 @@ namespace EmreeDev.UnityGuidReference
 #if UNITY_EDITOR
                 if (text != guid)
                 {
-                    // They describe the old GUID's target.
+                    // Both values describe the target of the old GUID, so they are no longer correct.
                     cachedTarget = string.Empty;
                     cachedName = string.Empty;
                 }
@@ -78,35 +81,36 @@ namespace EmreeDev.UnityGuidReference
             }
         }
 
-        /// <summary>Whether the reference holds a GUID, resolved or not.</summary>
+        /// <summary>
+        ///     Gets whether the reference has a GUID, even if that GUID doesn't resolve to an object right now.
+        /// </summary>
         public bool HasGuid => Guid != default;
 
-        /// <summary>The type the reference resolves to.</summary>
         internal abstract Type TargetType { get; }
 
         /// <summary>
-        ///     The cached target, looked up again after any change in the lookup and while it's destroyed.
+        ///     Returns the cached target, and looks it up again if the lookup has changed or the target was destroyed.
         /// </summary>
-        private protected Object Resolve()
+        private protected Object GetOrResolveTarget()
         {
-            Parse();
+            ParseGuidIfChanged();
             if (_guid == default)
             {
                 return null;
             }
 
-            // Null means nothing was found, but a scene that's still loading in the Editor may have it now.
-            // A destroyed target only compares equal to null.
-            if (_version != GuidLookup.Version || (_cached is null ? GuidLookup.HasNewScene() : !_cached))
+            // If nothing was found before, _cached is really null, and a scene that is still loading in the Editor may
+            // have the target now. A destroyed target isn't really null and only compares equal to it.
+            if (_version != GuidLookup.Version || (_cached is null ? GuidLookup.HasUntrackedScene() : !_cached))
             {
-                _cached = GuidLookup.Resolve(_guid, TargetType, cachedTarget: cachedTarget);
+                _cached = GuidLookup.ResolveAs(_guid, TargetType, cachedTarget: cachedTarget);
                 _version = GuidLookup.Version;
             }
 
             return _cached;
         }
 
-        private void Parse()
+        private void ParseGuidIfChanged()
         {
             if (ReferenceEquals(_parsedText, guid))
             {
@@ -119,9 +123,7 @@ namespace EmreeDev.UnityGuidReference
             _guid = GUID.TryParse(guid, out GUID parsed) ? parsed : default;
         }
 
-        /// <summary>The main GUID of <paramref name="target" />: the lowest that resolves to it.</summary>
-        /// <exception cref="ArgumentException">The target has no GUID.</exception>
-        private protected static GUID GetMainGuid(Object target)
+        private protected static GUID GetMainGuidOrThrow(Object target)
         {
             if (target is null)
             {
@@ -148,22 +150,22 @@ namespace EmreeDev.UnityGuidReference
         {
         }
 
-        /// <summary>References <paramref name="target" /> by its main GUID.</summary>
+        /// <summary>Creates a reference to <paramref name="target" /> by its main GUID.</summary>
         /// <exception cref="ArgumentException">The target has no GUID.</exception>
-        public GuidReference(GameObject target) : base(GetMainGuid(target))
+        public GuidReference(GameObject target) : base(GetMainGuidOrThrow(target))
         {
         }
 
-        /// <summary>The referenced GameObject, or null if its scene isn't loaded.</summary>
-        public GameObject GameObject => Resolve() as GameObject;
+        /// <summary>Gets the referenced GameObject, or null if its scene isn't loaded.</summary>
+        public GameObject GameObject => GetOrResolveTarget() as GameObject;
 
         internal override Type TargetType => typeof(GameObject);
     }
 
-    /// <summary>
-    ///     References a component by GUID, in the same scene or another one.
-    /// </summary>
-    /// <typeparam name="T">The component type. A Transform resolves through its GameObject's GUID.</typeparam>
+    /// <summary>References a component by GUID, in the same scene or another one.</summary>
+    /// <typeparam name="T">
+    ///     The type of the component. A Transform is referenced by the GUID of its GameObject.
+    /// </typeparam>
     [Serializable]
     public class GuidReference<T> : GuidReferenceBase where T : Component
     {
@@ -175,14 +177,14 @@ namespace EmreeDev.UnityGuidReference
         {
         }
 
-        /// <summary>References <paramref name="target" /> by its main GUID.</summary>
+        /// <summary>Creates a reference to <paramref name="target" /> by its main GUID.</summary>
         /// <exception cref="ArgumentException">The target has no GUID.</exception>
-        public GuidReference(T target) : base(GetMainGuid(target))
+        public GuidReference(T target) : base(GetMainGuidOrThrow(target))
         {
         }
 
-        /// <summary>The referenced component, or null if its scene isn't loaded.</summary>
-        public T Component => Resolve() as T;
+        /// <summary>Gets the referenced component, or null if its scene isn't loaded.</summary>
+        public T Component => GetOrResolveTarget() as T;
 
         internal override Type TargetType => typeof(T);
     }

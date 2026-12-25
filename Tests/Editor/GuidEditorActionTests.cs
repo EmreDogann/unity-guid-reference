@@ -14,11 +14,11 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     The rows of the design doc's registry prototype table, checked against the real code. Two rows have their
-    ///     own tests: prefab actions (<see cref="GuidCreationTests.Guids_SurvivePrefabAction" />) and scene moves
-    ///     (<see cref="GuidSceneMoveTests.MovedTarget_TakesItsGuidsAlong_InTheMovesUndoStep" />).
+    ///     Tests that GUIDs still resolve after common actions in the Editor, such as saving, undoing and assigning
+    ///     across scenes. Prefab actions are tested in <see cref="GuidCreationTests" />, and moving objects between
+    ///     scenes is tested in <see cref="GuidSceneMoveTests" />.
     /// </summary>
-    public class PrototypeTableTests : GuidTestFixture
+    public class GuidEditorActionTests : GuidTestFixture
     {
         public enum DeletedTarget
         {
@@ -51,7 +51,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
         }
 
-        /// <summary>An instance root and child, a built-in and two script components, a plain and an inactive object.</summary>
+        /// <summary>
+        ///     Returns the root and a child of a prefab instance, a built-in component, two script components, a plain
+        ///     GameObject and an inactive one.
+        /// </summary>
         private static Object[] GetSevenTargets(Scene scene)
         {
             GameObject crate = FindRoot(scene, "Crate");
@@ -75,7 +78,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Undo.IncrementCurrentGroup();
             SerializedProperty property = new SerializedObject(holder).FindProperty(nameof(GuidReferenceHolder.gameObjectRef));
-            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, cube, out string reason), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(property, cube, out string reason), reason);
             Assert.IsTrue(owner.isDirty, "The referencing scene isn't dirty.");
             Assert.IsTrue(targets.isDirty, "The target's scene isn't dirty.");
 
@@ -150,7 +153,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(GuidManager.ResolveGuid(guid), "The orphaned GUID resolves.");
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(reverted), "The reverted object took the GUID by itself.");
 
-            // The revert, then the removal.
+            // The first undo takes back the revert, and the second one takes back the removal.
             Undo.PerformUndo();
             Undo.PerformUndo();
             Object restored = GetLidTarget(crate, child);

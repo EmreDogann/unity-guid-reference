@@ -7,9 +7,6 @@ using UnityEngine;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>
-    ///     Builds a Windows 64-bit player of the runtime test scene.
-    /// </summary>
     [Explicit]
     [Category("PlayerBuild")]
     public class PlayerBuildTests
@@ -19,7 +16,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [TearDown]
         public void TearDown()
         {
-            RuntimeTestScenes.Delete();
+            RuntimeTestScenes.DeleteScenes();
             if (Directory.Exists(BuildFolder))
             {
                 Directory.Delete(BuildFolder, true);
@@ -30,7 +27,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [Timeout(1800000)]
         public void PlayerBuild_LeavesEditorOnlyEntryFieldsOut()
         {
-            RuntimeTestScenes.Create();
+            RuntimeTestScenes.CreateScenes();
 
             BuildReport report = BuildPipeline.BuildPlayer(new BuildPlayerOptions
             {
@@ -47,7 +44,8 @@ namespace EmreeDev.UnityGuidReference.Tests
                 .ToArray();
             Assert.AreEqual(BuildResult.Succeeded, report.summary.result, string.Join("\n", problems));
 
-            // An Editor-only field that reached the build would show up as a layout mismatch.
+            // If a field that only exists in the Editor was included in the build, Unity would report a mismatch in the
+            // serialization layout.
             string[] layoutProblems = problems
                 .Where(p => p.IndexOf("serializ", System.StringComparison.OrdinalIgnoreCase) >= 0 ||
                             p.IndexOf("layout", System.StringComparison.OrdinalIgnoreCase) >= 0)

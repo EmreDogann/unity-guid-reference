@@ -10,13 +10,11 @@ using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>
-    ///     The public runtime API, run on the lookup the Editor fills.
-    /// </summary>
+    /// <summary>Tests the public runtime API in Edit Mode.</summary>
     public class GuidManagerTests : GuidTestFixture
     {
-        private static readonly GUID KnownGuid = Parse("5a7e0000000000000000000000000001");
-        private static readonly GUID UnknownGuid = Parse("dead0000000000000000000000000002");
+        private static readonly GUID KnownGuid = ParseGuid("5a7e0000000000000000000000000001");
+        private static readonly GUID UnknownGuid = ParseGuid("dead0000000000000000000000000002");
 
         private Scene _scene;
         private GameObject _go;
@@ -58,7 +56,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsNull(GuidManager.ResolveGuid<Rigidbody>(_colliderGuid));
             Assert.IsNull(GuidManager.ResolveGuid<GameObject>(UnknownGuid));
 
-            // The overload that takes a Type follows the same rules.
+            // The overload with a Type parameter follows the same rules.
             Assert.AreSame(_collider, GuidManager.ResolveGuid(_colliderGuid, typeof(Collider)));
             Assert.AreSame(_go.transform, GuidManager.ResolveGuid(_goGuid, typeof(Transform)));
             Assert.AreSame(_go, GuidManager.ResolveGuid(_goGuid, typeof(Object)));
@@ -116,11 +114,11 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void GetGuids_ReturnsACopy()
         {
             GUID second = KnownGuid;
-            GuidRegistryUtility.Put(GuidRegistryUtility.FindRegistry(_scene), second, _go);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.FindRegistry(_scene), second, _go);
             List<GUID> guids = GuidLookup.GetGuids(_go);
             CollectionAssert.AreEquivalent(new[] { _goGuid, second }, guids);
 
-            // Removing what the list holds, while looping over it, doesn't change it.
+            // The list doesn't change when its GUIDs are removed while looping over it.
             foreach (GUID guid in guids)
             {
                 Assert.IsTrue(GuidUtility.RemoveGuid(_go, guid));
@@ -133,7 +131,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         [Test]
         public void RegisterAndUnregister_ThrowInEditMode()
         {
-            // An entry added in Edit Mode would be saved with the scene.
+            // In Edit Mode, GUIDs belong in the registry that is saved with the scene, so they can't be registered from
+            // code.
             Assert.Throws<InvalidOperationException>(() => GuidManager.Register(KnownGuid, _go));
             Assert.Throws<InvalidOperationException>(() => GuidManager.Register(CreateGameObject(_scene, "Other")));
             Assert.Throws<InvalidOperationException>(() => GuidManager.Unregister(_goGuid));

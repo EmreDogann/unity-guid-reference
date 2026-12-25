@@ -9,19 +9,18 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Finds, creates and edits scene registries. <see cref="Put" /> and <see cref="Remove" /> keep the entries sorted
-    ///     by GUID.
+    ///     Finds, creates and edits scene registries. It also keeps them up to date when objects are moved to another
+    ///     scene, deleted or restored.
     /// </summary>
     [InitializeOnLoad]
     internal static class GuidRegistryUtility
     {
-        // Reused by FindRegistry.
+        // This list and index are reused to avoid allocating new ones for every call.
         private static readonly List<GameObject> Roots = new List<GameObject>();
 
-        // Reused by Reconcile.
         private static readonly GuidIndex Expected = new GuidIndex();
 
-        // The registries changed in the open edit scopes.
+        // These registries were changed in edit scopes that are still open.
         private static readonly List<GuidRegistry> Edited = new List<GuidRegistry>();
         private static int _editDepth;
 
@@ -29,11 +28,12 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             Undo.undoRedoEvent += (in UndoRedoInfo _) =>
             {
-                Reconcile();
-                ReferencedObjects.Refresh();
+                RebuildOutdatedIndexes();
+                ReferencedObjects.RemoveStaleObjects();
             };
 
-            // Clear any playmode state before going back into edit mode.
+            // The lookup is cleared before the Editor returns to Edit Mode, so that nothing from Play Mode is left in
+            // it.
             EditorApplication.playModeStateChanged += state =>
             {
                 if (state == PlayModeStateChange.ExitingPlayMode)
@@ -44,19 +44,18 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             EditorSceneManager.sceneSaving += (scene, _) => OnSceneSaving(scene);
 
-            // Scene moves take GUIDs along, and deletes are warned about.
+            // Unity reports here when objects were moved to another scene or deleted, so that their entries can be
+            // updated.
             ObjectChangeEvents.changesPublished += OnChangesPublished;
         }
 
         /// <summary>
-        ///     Whether scene registries can change: not playing, and not about to.
+        ///     Checks whether scene registries can be changed, which isn't the case while playing or entering Play
+        ///     Mode.
         /// </summary>
         internal static bool IsEditing => !Application.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode;
 
-        /// <summary>
-        ///     Throws while playing, when scene registries are read-only.
-        /// </summary>
-        private static void RequireEditing()
+        private static void ThrowIfNotEditing()
         {
             if (!IsEditing)
             {
@@ -65,10 +64,10 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Rebuilds the index of each loaded registry whose entries it no longer matches, as after an undo or a delete.
+        ///     Rebuilds the index of each registry whose entries were changed by an undo or a deletion. Returns how
+        ///     many GUIDs no longer resolve because their target was destroyed.
         /// </summary>
-        /// <returns>The number of GUIDs that stopped resolving because their target was destroyed.</returns>
-        internal static int Reconcile()
+        internal static int RebuildOutdatedIndexes()
         {
             if (!IsEditing)
             {
@@ -80,12 +79,12 @@ namespace EmreeDev.UnityGuidReference.Editor
             foreach (GuidRegistry registry in GuidLookup.Registries)
             {
                 RebindRestoredTargets(registry);
-                if (registry.Index.Matches(registry.entries))
+                if (registry.Index.MatchesEntries(registry.entries))
                 {
                     continue;
                 }
 
-                Expected.Build(registry.entries);
+                Expected.RebuildFrom(registry.entries);
                 (changed ??= new List<GuidRegistry>()).Add(registry);
                 foreach (KeyValuePair<GUID, Object> pair in registry.Index)
                 {
@@ -99,15 +98,15 @@ namespace EmreeDev.UnityGuidReference.Editor
             Expected.Clear();
             if (changed != null)
             {
-                GuidLookup.Refresh(changed);
+                GuidLookup.RefreshRegistries(changed);
             }
 
             return orphaned;
         }
 
         /// <summary>
-        ///     Points entries at the objects an undo restored. A restored script component is a new C# object with the
-        ///     old entity ID, while the entry still holds the destroyed one.
+        ///     Points entries at the objects that an undo restored. A restored script component is a new C# object with
+        ///     the old entity ID, while the entry still has the destroyed C# object.
         /// </summary>
         private static void RebindRestoredTargets(GuidRegistry registry)
         {
@@ -116,7 +115,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 GuidRegistry.Entry entry = entries[i];
 
-                // A missing reference is null; a destroyed one is a C# object that compares equal to null.
+                // A missing reference is really null, while a destroyed object only compares equal to null.
                 if (entry.target || ReferenceEquals(entry.target, null))
                 {
                     continue;
@@ -125,7 +124,8 @@ namespace EmreeDev.UnityGuidReference.Editor
                 Object restored = EditorUtility.EntityIdToObject(entry.target.GetEntityId());
                 if (restored)
                 {
-                    // Written directly, not in an edit scope: the saved data already refers to this object.
+                    // This doesn't use BeginEdit, because the saved data already refers to this object and there is no
+                    // change to record for Undo.
                     entry.target = restored;
                     entries[i] = entry;
                 }
@@ -134,8 +134,8 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private static void OnChangesPublished(ref ObjectChangeEventStream stream)
         {
-            // Before MoveStrayEntries records the registries for Undo.
-            GuidHierarchyDrop.Restore();
+            // The hidden entries have to be restored first, because MoveStrayEntries records the registries for Undo.
+            GuidHierarchyDrop.RestoreHiddenEntries();
             if (!IsEditing)
             {
                 return;
@@ -155,13 +155,14 @@ namespace EmreeDev.UnityGuidReference.Editor
                     case ObjectChangeKind.DestroyGameObjectHierarchy:
                         destroyed = true;
                         break;
-                    // Adding or removing a component, or a prefab revert that removes added objects.
+                    // Unity sends these when a component is added or removed, and when reverting a prefab instance
+                    // removes added objects.
                     case ObjectChangeKind.ChangeGameObjectStructure:
                     case ObjectChangeKind.ChangeGameObjectStructureHierarchy:
                         destroyed = true;
                         updated = true;
                         break;
-                    // Can bring back a child that was removed.
+                    // Reverting a prefab instance can bring back a child that was removed.
                     case ObjectChangeKind.UpdatePrefabInstances:
                         updated = true;
                         break;
@@ -175,21 +176,23 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             if (destroyed)
             {
-                GuidDeleteWarning.Warn(Reconcile());
+                GuidDeleteWarning.QueueWarning(RebuildOutdatedIndexes());
             }
 
             if (destroyed || updated)
             {
-                ReferencedObjects.Refresh(searchAgain: updated);
+                ReferencedObjects.RemoveStaleObjects(searchAgain: updated);
             }
         }
 
         private static void OnSceneSaving(Scene scene)
         {
-            // A registry is never inactive, so the scene file can't hold one that doesn't register.
-            Activate(FindRegistry(scene));
+            // An inactive registry wouldn't be added to the lookup when its scene is loaded, so it must not be saved in
+            // that state.
+            ActivateRegistry(FindRegistry(scene));
 
-            // A move from code without Undo sends no change event, and the save would drop an entry left behind.
+            // Unity doesn't report when code moves an object without Undo. The entry has to be moved before saving,
+            // because Unity doesn't save references to objects in other scenes.
             if (IsEditing)
             {
                 MoveStrayEntries();
@@ -197,63 +200,58 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Moves each entry whose target is now in another scene to that scene's registry. An entry stays, with a
-        ///     warning, if that registry already uses its GUID for another object.
+        ///     Moves each entry whose target is now in another scene to the registry of that scene. If that registry
+        ///     already uses the GUID for another object, the entry stays where it is and a warning is logged.
         /// </summary>
         internal static void MoveStrayEntries()
         {
-            RequireEditing();
+            ThrowIfNotEditing();
 
-            // A copy, because GetOrCreateRegistry adds to the lookup's registries.
+            // The registries are copied to a new list, because GetOrCreateRegistry can add one to the original.
             var sources = new List<GuidRegistry>(GuidLookup.Registries);
-            using EditScope scope = Edit();
+            using EditScope scope = BeginEdit();
             foreach (GuidRegistry source in sources)
             {
                 for (int i = source.entries.Count - 1; i >= 0; i--)
                 {
-                    if (IsStray(source, source.entries[i]))
+                    if (IsTargetInAnotherScene(source, source.entries[i]))
                     {
-                        MoveStray(source, source.entries[i]);
+                        MoveEntryToTargetScene(source, source.entries[i]);
                     }
                 }
             }
         }
 
-        /// <summary>
-        ///     Whether the entry's target is in another scene than its registry.
-        /// </summary>
-        private static bool IsStray(GuidRegistry registry, GuidRegistry.Entry entry)
+        private static bool IsTargetInAnotherScene(GuidRegistry registry, GuidRegistry.Entry entry)
         {
             return SceneObjects.TryGetScene(entry.target, out Scene scene) && scene != registry.gameObject.scene &&
                    !EditorSceneManager.IsPreviewScene(scene);
         }
 
-        /// <summary>
-        ///     Moves a stray entry to its target's scene, or warns if the GUID is already used there for another object.
-        /// </summary>
-        private static void MoveStray(GuidRegistry source, GuidRegistry.Entry entry)
+        private static void MoveEntryToTargetScene(GuidRegistry source, GuidRegistry.Entry entry)
         {
             if (!GUID.TryParse(entry.guid, out GUID guid) || !SceneObjects.TryGetScene(entry.target, out Scene scene))
             {
                 return;
             }
 
-            using EditScope scope = Edit();
+            using EditScope scope = BeginEdit();
             GuidRegistry destination = GetOrCreateRegistry(scene);
-            if (Put(destination, guid, entry.target) == PutResult.Refused)
+            if (AddEntry(destination, guid, entry.target) == AddEntryResult.Refused)
             {
                 Object holder = destination.entries.Find(other => other.guid == entry.guid && other.target).target;
                 Debug.LogWarning(
-                    $"[GuidRegistry] '{GetLabel(entry.target)}' moved to scene '{scene.name}', where '{GetLabel(holder)}' already has " +
+                    $"[GuidRegistry] '{GetHierarchyLabel(entry.target)}' moved to scene '{scene.name}', where '{GetHierarchyLabel(holder)}' already has " +
                     $"its GUID {entry.guid}. To keep the GUID on the moved object, delete the other one, then save.", entry.target);
                 return;
             }
 
-            Remove(source, entry.guid, entry.target);
+            RemoveEntry(source, entry.guid, entry.target);
         }
 
         /// <summary>
-        ///     The scene's registry, or null: the one in the lookup, or else one among the root objects of a loaded scene.
+        ///     Returns the scene's registry, or null if there is none. If the lookup doesn't have it yet, the root
+        ///     objects of the scene are searched.
         /// </summary>
         internal static GuidRegistry FindRegistry(Scene scene)
         {
@@ -270,7 +268,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return null;
             }
 
-            // Hidden objects are roots like any other, so GetRootGameObjects includes the registry.
+            // GetRootGameObjects also returns hidden objects, so it includes the registry.
             scene.GetRootGameObjects(Roots);
             foreach (GameObject root in Roots)
             {
@@ -287,7 +285,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         internal static GuidRegistry GetOrCreateRegistry(Scene scene)
         {
-            RequireEditing();
+            ThrowIfNotEditing();
             if (!scene.IsValid() || !scene.isLoaded)
             {
                 throw new ArgumentException("The scene must be loaded.", nameof(scene));
@@ -296,14 +294,15 @@ namespace EmreeDev.UnityGuidReference.Editor
             GuidRegistry registry = FindRegistry(scene);
             if (registry)
             {
-                Activate(registry);
+                ActivateRegistry(registry);
                 return registry;
             }
 
-            registry = CreateRegistry(scene);
+            registry = CreateRegistryWithoutUndo(scene);
             Undo.RegisterCreatedObjectUndo(registry.gameObject, "Create GUID Registry");
 
-            // That ended the recording of the registries the open scope changed, which can still change.
+            // Registering the new object ended Undo's recording of the registries in open edit scopes. They can still
+            // change, so they have to be recorded again.
             foreach (GuidRegistry edited in Edited)
             {
                 Undo.RecordObject(edited, "Edit GUIDs");
@@ -312,8 +311,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             return registry;
         }
 
-        /// <summary>Adds an empty registry to the scene, without Undo.</summary>
-        internal static GuidRegistry CreateRegistry(Scene scene)
+        internal static GuidRegistry CreateRegistryWithoutUndo(Scene scene)
         {
             var go = new GameObject(GuidRegistry.ObjectName)
             {
@@ -324,17 +322,19 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Opens a scope for changes to registries' entries. When the outermost one ends, they're flushed to Undo and
-        ///     refreshed in the lookup together; until then, the lookup answers as before the scope.
+        ///     Starts a change to the entries of one or more registries. When the outermost scope ends, all changes are
+        ///     recorded for Undo and applied to the lookup together, and until then GUIDs resolve as they did before.
         /// </summary>
-        /// <param name="registry">A registry that is about to change, or null.</param>
-        /// <param name="undo">False for a repair, which isn't recorded for Undo.</param>
-        internal static EditScope Edit(GuidRegistry registry = null, bool undo = true)
+        /// <param name="registry">
+        ///     The registry that is about to change, or null if inner scopes will name the registries.
+        /// </param>
+        /// <param name="recordUndo">False for automatic repairs, which the user shouldn't be able to undo.</param>
+        internal static EditScope BeginEdit(GuidRegistry registry = null, bool recordUndo = true)
         {
             if (registry && !Edited.Contains(registry))
             {
-                RequireEditing();
-                if (undo)
+                ThrowIfNotEditing();
+                if (recordUndo)
                 {
                     Undo.RecordObject(registry, "Edit GUIDs");
                 }
@@ -358,11 +358,11 @@ namespace EmreeDev.UnityGuidReference.Editor
                 GuidRegistry[] edited = Edited.ToArray();
                 Edited.Clear();
                 Undo.FlushUndoRecordObjects();
-                GuidLookup.Refresh(edited);
+                GuidLookup.RefreshRegistries(edited);
             }
         }
 
-        internal enum PutResult
+        internal enum AddEntryResult
         {
             Added,
             TookOrphan,
@@ -370,15 +370,15 @@ namespace EmreeDev.UnityGuidReference.Editor
             /// <summary>The registry already lists the GUID for the target, so nothing changed.</summary>
             AlreadyListed,
 
-            /// <summary>Another live object holds the GUID, so nothing changed.</summary>
+            /// <summary>The registry already lists the GUID for another live object, so nothing changed.</summary>
             Refused
         }
 
         /// <summary>
-        ///     Lists <paramref name="guid" /> for <paramref name="target" />, a GUID target in the registry's scene, in place
-        ///     of an orphan that holds it.
+        ///     Adds an entry for the GUID and its target, which must be in the registry's scene. If an orphan has the
+        ///     GUID, its entry is replaced.
         /// </summary>
-        internal static PutResult Put(GuidRegistry registry, GUID guid, Object target)
+        internal static AddEntryResult AddEntry(GuidRegistry registry, GUID guid, Object target)
         {
             if (!SceneObjects.TryGetScene(target, out Scene targetScene) || targetScene != registry.gameObject.scene)
             {
@@ -388,65 +388,67 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             List<GuidRegistry.Entry> entries = registry.entries;
             GuidRegistry.Entry entry = CreateEntry(guid, target);
-            if (Find(entries, entry.guid, target) >= 0)
+            if (FindEntryIndex(entries, entry.guid, target) >= 0)
             {
-                return PutResult.AlreadyListed;
+                return AddEntryResult.AlreadyListed;
             }
 
-            int index = FindFirst(entries, entry.guid);
+            int index = FindFirstEntryIndex(entries, entry.guid);
             int orphan = -1;
             for (int i = index; i < entries.Count && entries[i].guid == entry.guid; i++)
             {
                 if (entries[i].target)
                 {
-                    return PutResult.Refused;
+                    return AddEntryResult.Refused;
                 }
 
                 orphan = i;
             }
 
-            using EditScope scope = Edit(registry);
+            using EditScope scope = BeginEdit(registry);
             if (orphan >= 0)
             {
                 entries[orphan] = entry;
-                return PutResult.TookOrphan;
+                return AddEntryResult.TookOrphan;
             }
 
             entries.Insert(index, entry);
-            return PutResult.Added;
+            return AddEntryResult.Added;
         }
 
         /// <summary>
-        ///     Whether an orphan holds <paramref name="guid" /> for an object of another type than <paramref name="target" />.
-        ///     A component can get the fileID, and so the hash, of one removed from the same GameObject.
+        ///     Checks whether an orphan has the GUID, but had another type than <paramref name="target" />. This
+        ///     happens when a new component gets the fileID of one that was removed, because the GUID is computed from
+        ///     the fileID.
         /// </summary>
-        internal static bool IsLostByAnotherType(GuidRegistry registry, GUID guid, Object target)
+        internal static bool IsOrphanOfAnotherType(GuidRegistry registry, GUID guid, Object target)
         {
-            int orphan = Find(registry.entries, guid.ToString(), null);
-            return orphan >= 0 && registry.entries[orphan].cachedTarget != CachedTarget.DescribeEntry(guid, target);
+            int orphan = FindEntryIndex(registry.entries, guid.ToString(), null);
+            return orphan >= 0 && registry.entries[orphan].cachedTarget != CachedTarget.FormatEntryLine(guid, target);
         }
 
         /// <summary>
-        ///     Removes the entry that lists <paramref name="guid" /> for <paramref name="target" />, or for null, an orphan's.
+        ///     Removes the entry that lists <paramref name="guid" /> for <paramref name="target" />, or for an orphan
+        ///     if the target is null. Returns false if there is no such entry.
         /// </summary>
-        /// <returns>False if there is no such entry.</returns>
-        internal static bool Remove(GuidRegistry registry, GUID guid, Object target)
+        internal static bool RemoveEntry(GuidRegistry registry, GUID guid, Object target)
         {
-            return Remove(registry, guid.ToString(), target);
+            return RemoveEntry(registry, guid.ToString(), target);
         }
 
         /// <summary>
-        ///     Like <see cref="Remove(GuidRegistry, GUID, Object)" />, for text that may not be a valid GUID.
+        ///     Removes an entry like <see cref="RemoveEntry(GuidRegistry, GUID, Object)" />, but also accepts text that
+        ///     isn't a valid GUID.
         /// </summary>
-        internal static bool Remove(GuidRegistry registry, string guid, Object target)
+        internal static bool RemoveEntry(GuidRegistry registry, string guid, Object target)
         {
-            int index = Find(registry.entries, guid, target);
+            int index = FindEntryIndex(registry.entries, guid, target);
             if (index < 0)
             {
                 return false;
             }
 
-            using EditScope scope = Edit(registry);
+            using EditScope scope = BeginEdit(registry);
             registry.entries.RemoveAt(index);
             return true;
         }
@@ -457,14 +459,11 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 guid = guid.ToString(),
                 target = target,
-                cachedTarget = CachedTarget.DescribeEntry(guid, target)
+                cachedTarget = CachedTarget.FormatEntryLine(guid, target)
             };
         }
 
-        /// <summary>
-        ///     Activates the registry's GameObject and enables the registry, so it registers.
-        /// </summary>
-        private static void Activate(GuidRegistry registry)
+        private static void ActivateRegistry(GuidRegistry registry)
         {
             if (!registry)
             {
@@ -476,12 +475,12 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The index of the entry that lists <paramref name="guid" /> for <paramref name="target" /> (an orphan's for
-        ///     null), or -1.
+        ///     Returns the index of the entry that lists <paramref name="guid" /> for <paramref name="target" />, or
+        ///     for an orphan if the target is null. Returns -1 if there is no such entry.
         /// </summary>
-        internal static int Find(List<GuidRegistry.Entry> entries, string guid, Object target)
+        internal static int FindEntryIndex(List<GuidRegistry.Entry> entries, string guid, Object target)
         {
-            for (int i = FindFirst(entries, guid); i < entries.Count && entries[i].guid == guid; i++)
+            for (int i = FindFirstEntryIndex(entries, guid); i < entries.Count && entries[i].guid == guid; i++)
             {
                 if (entries[i].target == target)
                 {
@@ -493,10 +492,10 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     The index of the first entry for <paramref name="guid" />, or the one to insert it at. Entries of equal GUIDs
-        ///     are next to each other.
+        ///     Returns the index of the first entry for <paramref name="guid" />, or the index where such an entry has
+        ///     to be inserted.
         /// </summary>
-        private static int FindFirst(List<GuidRegistry.Entry> entries, string guid)
+        private static int FindFirstEntryIndex(List<GuidRegistry.Entry> entries, string guid)
         {
             int low = 0;
             int high = entries.Count;
@@ -516,10 +515,10 @@ namespace EmreeDev.UnityGuidReference.Editor
             return low;
         }
 
-        /// <summary>The object's hierarchy path, with its type if it's a component.</summary>
-        internal static string GetLabel(Object target)
+        /// <summary>Returns the object's path in the Hierarchy, followed by its type if it is a component.</summary>
+        internal static string GetHierarchyLabel(Object target)
         {
-            if (!SceneObjects.GetGuidTarget(target, out _, out GameObject go))
+            if (!SceneObjects.TryGetGuidTarget(target, out _, out GameObject go))
             {
                 throw new ArgumentException("Only GameObjects and components have labels.", nameof(target));
             }

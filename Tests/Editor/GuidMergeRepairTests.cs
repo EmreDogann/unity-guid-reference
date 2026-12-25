@@ -14,8 +14,8 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Design rule 4: what a version control merge leaves is repaired in memory, where there is one right
-    ///     answer. Merges are simulated by editing the registry's list directly, or the scene file's text.
+    ///     Tests that problems left by a version control merge are repaired when there is only one right solution. The
+    ///     merges are simulated by editing the registry's entries or the text of the scene file.
     /// </summary>
     public class GuidMergeRepairTests : GuidTestFixture
     {
@@ -26,9 +26,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject go = CreateGameObject(scene);
             GUID guid = CreateGuid(go);
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
-            AddRaw(registry, guid, go);
+            AddEntryUnchecked(registry, guid, go);
 
-            Assert.AreEqual(1, GuidSceneRepair.RepairMerge(registry));
+            Assert.AreEqual(1, GuidSceneRepair.RepairMergedEntries(registry));
 
             Assert.AreEqual(1, registry.entries.Count);
             Assert.AreEqual(guid.ToString(), registry.entries[0].guid);
@@ -42,15 +42,15 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject second = CreateGameObject(scene, "Second");
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            AddRaw(registry, Parse(MergedGuidText), second);
-            AddRaw(registry, Parse(MergedGuidText), first);
+            AddEntryUnchecked(registry, ParseGuid(MergedGuidText), second);
+            AddEntryUnchecked(registry, ParseGuid(MergedGuidText), first);
 
-            Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry));
-            GuidLookup.Refresh(new[] { registry });
+            Assert.AreEqual(0, GuidSceneRepair.RepairMergedEntries(registry));
+            GuidLookup.RefreshRegistries(new[] { registry });
 
             CollectionAssert.AreEqual(new[] { second, first }, registry.entries.Select(e => e.target),
                 "Both entries stay, in the file's order.");
-            CollectionAssert.AreEqual(new[] { Parse(MergedGuidText) }, GuidUtility.GetGuids(second));
+            CollectionAssert.AreEqual(new[] { ParseGuid(MergedGuidText) }, GuidUtility.GetGuids(second));
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(first), "The GUID resolves to the other object.");
         }
 
@@ -63,7 +63,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             registry.entries.Insert(0, new GuidRegistry.Entry { guid = guid.ToString() });
 
-            GuidSceneRepair.RepairMerge(registry);
+            GuidSceneRepair.RepairMergedEntries(registry);
 
             Assert.AreEqual(1, registry.entries.Count);
             Assert.AreEqual(go, registry.entries[0].target);
@@ -80,7 +80,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             registry.entries.Add(new GuidRegistry.Entry());
 
             LogAssert.Expect(LogType.Warning, new Regex(@"Removed 2 entries from scene 'TestScene'"));
-            Assert.AreEqual(2, GuidSceneRepair.RepairMerge(registry));
+            Assert.AreEqual(2, GuidSceneRepair.RepairMergedEntries(registry));
 
             CollectionAssert.AreEqual(new[] { guid.ToString() }, registry.entries.Select(e => e.guid));
         }
@@ -95,11 +95,11 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             var before = registry.entries;
 
-            Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry));
+            Assert.AreEqual(0, GuidSceneRepair.RepairMergedEntries(registry));
             Assert.AreSame(before, registry.entries, "A clean registry's list was replaced.");
 
             registry.entries.Reverse();
-            Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry), "Sorting was counted as a repair.");
+            Assert.AreEqual(0, GuidSceneRepair.RepairMergedEntries(registry), "Sorting was counted as a repair.");
 
             string[] guids = registry.entries.Select(e => e.guid).ToArray();
             CollectionAssert.AreEqual(guids.OrderBy(g => g, System.StringComparer.Ordinal).ToArray(), guids);
@@ -115,13 +115,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             string path = scene.path;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // As if two branches each wrote the same entry and the merge kept both blocks.
+            // This looks as if two branches added the same entry and the merge kept both.
             string file = File.ReadAllText(path);
             Match block = Regex.Match(file, $@"  - guid: {guid}\r?\n(    .*\r?\n)+");
             Assert.IsTrue(block.Success, "The entry's block wasn't found.");
             File.WriteAllText(path, file.Insert(block.Index, block.Value));
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
-            Assert.AreEqual(2, Count(File.ReadAllText(path), $"- guid: {guid}"));
+            Assert.AreEqual(2, CountOccurrences(File.ReadAllText(path), $"- guid: {guid}"));
 
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
 
@@ -129,7 +129,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(scene.isDirty, "Merge repairs stay in memory.");
 
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
-            Assert.AreEqual(1, Count(File.ReadAllText(path), $"- guid: {guid}"), "The save writes the repair.");
+            Assert.AreEqual(1, CountOccurrences(File.ReadAllText(path), $"- guid: {guid}"), "The save writes the repair.");
         }
 
         [UnityTest]
@@ -144,7 +144,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             string path = scene.path;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
-            // As if another branch gave the second object the first object's GUID.
+            // This looks as if another branch gave the GUID of the first object to the second one.
             File.WriteAllText(path, File.ReadAllText(path).Replace(secondGuid.ToString(), firstGuid.ToString()));
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
 
@@ -160,7 +160,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(registry.entries[1].target), "Only the first entry's object has the GUID.");
             Assert.IsFalse(scene.isDirty);
 
-            // What the warning says to do.
+            // The warning tells the user to delete one of the two objects.
             Object other = registry.entries[1].target;
             Undo.DestroyObjectImmediate(registry.entries[0].target);
             yield return null;
@@ -168,7 +168,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.IsEmpty(DeleteWarnings, "The delete warned about a GUID that still resolves.");
         }
 
-        private static int Count(string text, string value)
+        private static int CountOccurrences(string text, string value)
         {
             int count = 0;
             for (int i = text.IndexOf(value, System.StringComparison.Ordinal); i >= 0;

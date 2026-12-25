@@ -12,12 +12,12 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     The warning after a delete or Remove Component orphans GUIDs (design rule 12). Unity reports the change on
-    ///     the next update and the warning shows on the one after, so these tests wait two frames.
+    ///     Tests the warning after deleting an object or a component leaves orphans. Unity reports the change on the
+    ///     next update and the warning is shown on the one after, so these tests wait for two frames.
     /// </summary>
     public class GuidDeleteWarningTests : GuidTestFixture
     {
-        private static void Delete(Object target)
+        private static void DeleteWithUndo(Object target)
         {
             Undo.IncrementCurrentGroup();
             Undo.DestroyObjectImmediate(target);
@@ -32,8 +32,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         [Test]
         public void Message_CountsGuids()
         {
-            Assert.AreEqual("1 GUID is now orphaned. References to it won't resolve.", GuidDeleteWarning.GetMessage(1));
-            Assert.AreEqual("3 GUIDs are now orphaned. References to them won't resolve.", GuidDeleteWarning.GetMessage(3));
+            Assert.AreEqual("1 GUID is now orphaned. References to it won't resolve.", GuidDeleteWarning.GetOrphanedMessage(1));
+            Assert.AreEqual("3 GUIDs are now orphaned. References to them won't resolve.", GuidDeleteWarning.GetOrphanedMessage(3));
         }
 
         [UnityTest]
@@ -50,7 +50,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             CreateGameObject(scene, "Bystander").AddComponent<GuidReferenceHolder>();
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
 
-            Delete(parent);
+            DeleteWithUndo(parent);
             yield return WaitForWarning();
 
             CollectionAssert.AreEqual(new[] { 4 }, DeleteWarnings);
@@ -69,11 +69,11 @@ namespace EmreeDev.UnityGuidReference.Tests
             CreateGuid(withGuid);
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
 
-            Delete(withoutGuid);
+            DeleteWithUndo(withoutGuid);
             yield return WaitForWarning();
             CollectionAssert.IsEmpty(DeleteWarnings, "A component with no GUID warned.");
 
-            Delete(withGuid);
+            DeleteWithUndo(withGuid);
             yield return WaitForWarning();
             CollectionAssert.AreEqual(new[] { 1 }, DeleteWarnings);
         }
@@ -87,13 +87,16 @@ namespace EmreeDev.UnityGuidReference.Tests
             doomed.AddComponent<BoxCollider>();
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
 
-            Delete(doomed);
+            DeleteWithUndo(doomed);
             yield return WaitForWarning();
 
             CollectionAssert.IsEmpty(DeleteWarnings);
         }
 
-        /// <summary>Deletes as the Hierarchy window does, which decides the Undo group.</summary>
+        /// <summary>
+        ///     This deletes the object in the same way as the Hierarchy window, because that decides which Undo group
+        ///     the deletion is in.
+        /// </summary>
         [UnityTest]
         public IEnumerator UndoButton_UndoesAHierarchyDelete()
         {
@@ -120,9 +123,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             CreateGuid(go);
             UndoOnDeleteWarning = true;
 
-            // The warning is counted now and shown on the next update.
-            Delete(go);
-            GuidDeleteWarning.Warn(GuidRegistryUtility.Reconcile());
+            // The orphans are counted on this update, but the warning is only shown on the next one.
+            DeleteWithUndo(go);
+            GuidDeleteWarning.QueueWarning(GuidRegistryUtility.RebuildOutdatedIndexes());
             Undo.IncrementCurrentGroup();
             Undo.RecordObject(other.transform, "Move");
             other.transform.position = Vector3.one;
@@ -135,7 +138,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(go);
         }
 
-        /// <summary>The undo event refreshes the registries before the change event counts, so only the delete warns.</summary>
+        /// <summary>
+        ///     A redo updates the registries before Unity reports the deletion, so there is nothing left to warn about.
+        /// </summary>
         [UnityTest]
         public IEnumerator RedoOfADelete_DoesntWarn()
         {
@@ -143,7 +148,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject go = CreateGameObject(scene, "Target");
             GUID guid = CreateGuid(go);
 
-            Delete(go);
+            DeleteWithUndo(go);
             yield return WaitForWarning();
             Undo.PerformUndo();
             yield return WaitForWarning();
@@ -165,7 +170,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
             UndoOnDeleteWarning = true;
 
-            Delete(script);
+            DeleteWithUndo(script);
             yield return WaitForWarning();
 
             CollectionAssert.AreEqual(new[] { 1 }, DeleteWarnings);

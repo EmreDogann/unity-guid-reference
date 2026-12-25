@@ -12,10 +12,8 @@ using UnityEngine.SceneManagement;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Stress tests for what the Editor runs often or on large data: undo, scene moves, assigning a reference, the
-    ///     repair on scene open and the reference index.
-    ///     Explicit, so the normal runs stay fast. The time limits are generous, to catch a path that turned much
-    ///     slower; the logged [Perf] lines carry the numbers.
+    ///     Measures code that runs often in the Editor or that handles large scenes. The time limits are generous, so
+    ///     they only catch code that has become much slower, and the measured times are logged with a [Perf] prefix.
     /// </summary>
     [Explicit]
     [Category("Performance")]
@@ -26,31 +24,30 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         private static readonly string Setup = $"{SceneCount} scenes x {EntriesPerScene} entries";
 
-        /// <summary>Saved scenes full of objects with GUIDs.</summary>
+        /// <summary>Creates and saves scenes that are full of objects with GUIDs.</summary>
         private static Scene[] CreateScenes()
         {
             var scenes = new Scene[SceneCount];
             for (int s = 0; s < SceneCount; s++)
             {
                 scenes[s] = CreateScene("Perf" + s, s > 0);
-                Fill(scenes[s], s + 1, EntriesPerScene);
+                AddObjectsWithGuids(scenes[s], s + 1, EntriesPerScene);
             }
 
             return scenes;
         }
 
-        /// <summary>Adds objects with GUIDs to <paramref name="scene" />, without Undo.</summary>
-        private static GameObject[] Fill(Scene scene, int seed, int count)
+        private static GameObject[] AddObjectsWithGuids(Scene scene, int seed, int count)
         {
             var objects = new GameObject[count];
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            using (GuidRegistryUtility.Edit(registry, false))
+            using (GuidRegistryUtility.BeginEdit(registry, recordUndo: false))
             {
                 for (int i = 0; i < count; i++)
                 {
                     var go = new GameObject("Object" + i);
                     SceneManager.MoveGameObjectToScene(go, scene);
-                    GuidRegistryUtility.Put(registry, Perf.MakeGuid(seed, i), go);
+                    GuidRegistryUtility.AddEntry(registry, Perf.MakeGuid(seed, i), go);
                     objects[i] = go;
                 }
             }
@@ -59,18 +56,18 @@ namespace EmreeDev.UnityGuidReference.Tests
             return objects;
         }
 
-        /// <summary>Runs on every undo and redo.</summary>
+        /// <summary>This code runs on every undo and redo.</summary>
         [Test]
-        public void Reconcile_AfterAnUnrelatedUndo_StaysFast()
+        public void RebuildOutdatedIndexes_AfterAnUnrelatedUndo_StaysFast()
         {
             CreateScenes();
 
-            double time = Perf.Measure($"Reconcile after an unrelated undo, {Setup}", 1, () => GuidRegistryUtility.Reconcile());
+            double time = Perf.Measure($"Rebuilding outdated indexes after an unrelated undo, {Setup}", 1, () => GuidRegistryUtility.RebuildOutdatedIndexes());
 
-            Assert.Less(time, 100000, "Reconcile takes over 100 ms.");
+            Assert.Less(time, 100000, "Rebuilding outdated indexes takes over 100 ms.");
         }
 
-        /// <summary>Runs after every move across scenes, and as each scene is saved.</summary>
+        /// <summary>This code runs whenever an object moves to another scene, and before a scene is saved.</summary>
         [Test]
         public void MoveStrayEntries_WithNothingToMove_StaysFast()
         {
@@ -81,7 +78,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.Less(time, 30000, "MoveStrayEntries takes over 30 ms.");
         }
 
-        /// <summary>A click in the Inspector: the GUID is created and written with the reference, in one Undo step.</summary>
+        /// <summary>
+        ///     This is what happens when an object is assigned in the Inspector, where the GUID and the reference are
+        ///     written in one Undo step.
+        /// </summary>
         [Test]
         public void AssigningAReference_InALargeScene_StaysFast()
         {
@@ -93,28 +93,31 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             double time = Perf.Measure($"Assigning an object without a GUID to a reference, {Setup}", 1,
                 () => target = CreateGameObject(scenes[1], "Target" + created++),
-                () => Assert.IsTrue(GuidReferenceUtility.TryAssign(serializedObject.FindProperty(nameof(GuidReferenceHolder.gameObjectRef)),
+                () => Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(serializedObject.FindProperty(nameof(GuidReferenceHolder.gameObjectRef)),
                     target, out string reason), reason));
 
-            Assert.IsTrue(GuidUtility.HasGuid(target));
+            Assert.IsTrue(GuidUtility.HasRegisteredGuid(target));
             Assert.Less(time, 100000, "Assigning a reference takes over 100 ms.");
         }
 
-        /// <summary>Runs for every registry as its scene opens.</summary>
+        /// <summary>This code runs for every registry when its scene is opened.</summary>
         [Test]
         public void RepairOnOpen_WithNothingToRepair_StaysFast()
         {
             Scene scene = CreateScene();
-            Fill(scene, 1, EntriesPerScene);
+            AddObjectsWithGuids(scene, 1, EntriesPerScene);
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
 
             double time = Perf.Measure($"Merge repair of a clean registry, {EntriesPerScene} entries", 1,
-                () => Assert.AreEqual(0, GuidSceneRepair.RepairMerge(registry)));
+                () => Assert.AreEqual(0, GuidSceneRepair.RepairMergedEntries(registry)));
 
             Assert.Less(time, 10000, "The merge repair takes over 10 ms.");
         }
 
-        /// <summary>The first missed lookup walks the scene. After that, each structure change only checks whether the found objects still exist.</summary>
+        /// <summary>
+        ///     The first lookup that no registry can answer searches the whole scene. After that, a change to the scene
+        ///     only checks whether the objects that were found still exist.
+        /// </summary>
         [Test]
         public void ReferencedObjects_InALargeScene_StayFast()
         {
@@ -130,30 +133,30 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
 
-            // Spread out, because the search stops at the last one.
+            // The targets are spread over the scene, because the search stops as soon as it has found the last one.
             File.WriteAllLines(file, Enumerable.Range(1, targetCount)
-                .Select(i => CachedTarget.Describe(Perf.MakeGuid(1, i), objects[i * objectCount / targetCount - 1])));
+                .Select(i => CachedTarget.FormatReferenceLine(Perf.MakeGuid(1, i), objects[i * objectCount / targetCount - 1])));
             GuidReferenceIndex index = GuidReferenceIndex.Current;
             string setup = $"{targetCount} referenced objects of {objectCount}";
             try
             {
                 double search = Perf.Measure($"Searching {setup}", 1, () =>
                 {
-                    index.Update(new[] { file }, Array.Empty<string>());
-                    ReferencedObjects.Forget();
+                    index.UpdateFiles(new[] { file }, Array.Empty<string>());
+                    ReferencedObjects.ClearAll();
                 }, () => Assert.AreSame(objects[^1], GuidManager.ResolveGuid(Perf.MakeGuid(1, targetCount))));
-                double refresh = Perf.Measure($"Checking {setup}", 1, () => ReferencedObjects.Refresh());
+                double refresh = Perf.Measure($"Checking {setup}", 1, () => ReferencedObjects.RemoveStaleObjects());
                 GuidReference unsaved = null;
                 double unsavedRead = Perf.Measure($"Reading a reference that isn't saved, {setup}", 1, () =>
                 {
-                    ReferencedObjects.Forget();
-                    unsaved = CreateReference(Perf.MakeGuid(4, 1), CachedTarget.Describe(Perf.MakeGuid(4, 1), objects[^2]));
+                    ReferencedObjects.ClearAll();
+                    unsaved = CreateReference(Perf.MakeGuid(4, 1), CachedTarget.FormatReferenceLine(Perf.MakeGuid(4, 1), objects[^2]));
                 }, () => Assert.AreSame(objects[^2], unsaved.GameObject));
-                double tables = Perf.Measure($"Grouping the targets, {setup}", 1, ReferencedObjects.OnReferencesChanged,
+                double tables = Perf.Measure($"Grouping the targets, {setup}", 1, ReferencedObjects.ClearTargets,
                     () => GuidManager.ResolveGuid(Perf.MakeGuid(2, 7)));
-                double lists = Perf.Measure($"Comparing the scenes' lists, {setup}", 1, () => SceneBuildDependencies.UpdateAll());
+                double comparison = Perf.Measure($"Comparing the scenes' targets, {setup}", 1, () => SceneBuildDependencies.UpdateDependencies());
 
-                // Every tenth object is a target, but not the first of each ten.
+                // Every tenth object is a target, so the first object of each ten has no GUID.
                 double byObject = Perf.Measure($"GUIDs of objects without one, {setup}", 1000, () =>
                 {
                     for (int i = 0; i < 1000; i++)
@@ -181,7 +184,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Assert.Less(search, 500000, "Searching takes over 500 ms.");
                 Assert.Less(unsavedRead, 500000, "Reading a reference that isn't saved takes over 500 ms.");
                 Assert.Less(tables, 100000, "Grouping the targets takes over 100 ms.");
-                Assert.Less(lists, 100000, "Comparing the scenes' lists takes over 100 ms.");
+                Assert.Less(comparison, 100000, "Comparing the scenes' targets takes over 100 ms.");
                 Assert.Less(byObject, 20, "Asking for an object's GUID takes over 20 \u00b5s.");
                 Assert.Less(read, 20, "Reading a broken reference takes over 20 \u00b5s.");
                 Assert.Less(refresh, 30000, "Checking takes over 30 ms.");
@@ -189,7 +192,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
             finally
             {
-                index.Update(Array.Empty<string>(), new[] { file });
+                index.UpdateFiles(Array.Empty<string>(), new[] { file });
                 File.Delete(file);
             }
         }
@@ -199,7 +202,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             return JsonUtility.FromJson<GuidReference>($"{{\"guid\":\"{guid}\",\"cachedTarget\":\"{cachedTarget}\"}}");
         }
 
-        /// <summary>The full build, an update after a save, and the cache.</summary>
+        /// <summary>
+        ///     This measures reading all files, updating the index after a file is saved, and using the cache.
+        /// </summary>
         [Test]
         public void ReferenceIndex_StaysFast()
         {
@@ -223,13 +228,13 @@ namespace EmreeDev.UnityGuidReference.Tests
                 double build = Perf.Measure($"Indexing {setup}", 1, () =>
                 {
                     index = new GuidReferenceIndex();
-                    index.Update(paths, Array.Empty<string>());
+                    index.UpdateFiles(paths, Array.Empty<string>());
                 });
                 Assert.AreEqual(files * referencesPerFile, index.Files.Values.Sum(file => file.References.Length));
 
-                double update = Perf.Measure($"Updating the index after one file, {setup}", 1, () => index.Update(paths.Take(1), Array.Empty<string>()));
-                double save = Perf.Measure($"Saving the index's cache, {setup}", 1, () => index.Save($"{folder}/Cache.bin"));
-                double load = Perf.Measure($"Loading the index's cache, {setup}", 1, () => GuidReferenceIndex.Load($"{folder}/Cache.bin"));
+                double update = Perf.Measure($"Updating the index after one file, {setup}", 1, () => index.UpdateFiles(paths.Take(1), Array.Empty<string>()));
+                double save = Perf.Measure($"Saving the index's cache, {setup}", 1, () => index.SaveCache($"{folder}/Cache.bin"));
+                double load = Perf.Measure($"Loading the index's cache, {setup}", 1, () => GuidReferenceIndex.LoadCache($"{folder}/Cache.bin"));
 
                 Assert.Less(build, 2000000, "Indexing takes over 2 s.");
                 Assert.Less(update, 20000, "Updating one file takes over 20 ms.");

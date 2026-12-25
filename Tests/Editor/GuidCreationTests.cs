@@ -29,7 +29,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
             ulong fileId = GuidHash.NormalizeFileId(GlobalObjectId.GetGlobalObjectIdSlow(go));
-            Assert.AreEqual(GuidHash.Compute(sceneGuid, fileId, 0), guid);
+            Assert.AreEqual(GuidHash.ComputeGuid(sceneGuid, fileId, 0), guid);
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(go));
             Assert.IsTrue(scene.isDirty);
         }
@@ -85,12 +85,14 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             GUID guid = CreateGuid(collider);
 
-            Assert.AreEqual(GuidUtility.ComputeHash(collider, 0), guid);
+            Assert.AreEqual(GuidUtility.ComputeDeterministicGuid(collider, 0), guid);
             Assert.AreEqual(collider, GuidRegistryUtility.FindRegistry(scene).entries[0].target);
             CollectionAssert.IsEmpty(GuidUtility.GetGuids(collider.gameObject));
         }
 
-        /// <summary>A copy made with Duplicate or Paste Component As New has no registry entry, so it has no GUID.</summary>
+        /// <summary>
+        ///     A copy that is made with Duplicate or Paste Component As New has no registry entry, so it has no GUID.
+        /// </summary>
         [Test]
         public void Duplicate_HasNoGuid_UntilOneIsCreated()
         {
@@ -116,7 +118,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreSame(collider, GuidManager.ResolveGuid(colliderGuid));
 
             GUID copyGuid = CreateGuid(copy);
-            Assert.AreEqual(GuidUtility.ComputeHash(copy, 0), copyGuid, "The copy's own file ID gives its GUID.");
+            Assert.AreEqual(GuidUtility.ComputeDeterministicGuid(copy, 0), copyGuid, "The copy's own file ID gives its GUID.");
             Assert.AreNotEqual(guid, copyGuid);
         }
 
@@ -127,16 +129,18 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject go = CreateGameObject(scene);
             GameObject other = CreateGameObject(scene, "Other");
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            GUID hash = GuidUtility.ComputeHash(go, 0);
-            Assert.AreEqual(GuidRegistryUtility.PutResult.Added, GuidRegistryUtility.Put(registry, hash, other));
-            Assert.AreEqual(GuidRegistryUtility.PutResult.AlreadyListed, GuidRegistryUtility.Put(registry, hash, other));
-            Assert.AreEqual(GuidRegistryUtility.PutResult.Refused, GuidRegistryUtility.Put(registry, hash, go));
+            GUID hash = GuidUtility.ComputeDeterministicGuid(go, 0);
+            Assert.AreEqual(GuidRegistryUtility.AddEntryResult.Added, GuidRegistryUtility.AddEntry(registry, hash, other));
+            Assert.AreEqual(GuidRegistryUtility.AddEntryResult.AlreadyListed, GuidRegistryUtility.AddEntry(registry, hash, other));
+            Assert.AreEqual(GuidRegistryUtility.AddEntryResult.Refused, GuidRegistryUtility.AddEntry(registry, hash, go));
 
-            Assert.AreEqual(GuidUtility.ComputeHash(go, 1), CreateGuid(go));
+            Assert.AreEqual(GuidUtility.ComputeDeterministicGuid(go, 1), CreateGuid(go));
             Assert.AreEqual(2, registry.entries.Count);
         }
 
-        /// <summary>With salt 1, a live entry already holds the unsalted hash.</summary>
+        /// <summary>
+        ///     With salt 1, the GUID for salt 0 is already used by a live object, so the orphan has the next one.
+        /// </summary>
         [Test]
         public void Create_HashHeldByAnOrphan_TakesTheOrphanBack([Values(0u, 1u)] uint salt)
         {
@@ -145,11 +149,11 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
             if (salt == 1)
             {
-                GuidRegistryUtility.Put(registry, GuidUtility.ComputeHash(go, 0), CreateGameObject(scene, "Other"));
+                GuidRegistryUtility.AddEntry(registry, GuidUtility.ComputeDeterministicGuid(go, 0), CreateGameObject(scene, "Other"));
             }
 
-            GUID hash = GuidUtility.ComputeHash(go, salt);
-            AddOrphan(registry, hash);
+            GUID hash = GuidUtility.ComputeDeterministicGuid(go, salt);
+            AddOrphanEntry(registry, hash);
 
             Assert.AreEqual(hash, CreateGuid(go));
             Assert.AreEqual((int)salt + 1, registry.entries.Count, "Create GUID added an entry.");
@@ -160,7 +164,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(GuidManager.IsRegistered(hash));
         }
 
-        /// <summary>Unity gives a component the fileID of the last one added to its GameObject, if that was removed.</summary>
+        /// <summary>
+        ///     When a component is removed and another one is added to the same GameObject, Unity gives the new
+        ///     component the fileID of the removed one.
+        /// </summary>
         [Test]
         public void Create_ForAReplacedComponent_TakesItsGuidBack_OnlyWithTheSameType([Values] bool sameType,
             [Values] bool onPrefabInstance, [Values] bool reopen)
@@ -180,10 +187,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
 
             Collider added = sameType ? Undo.AddComponent<BoxCollider>(go) : Undo.AddComponent<SphereCollider>(go);
-            Assert.AreEqual(guid, GuidUtility.ComputeHash(added, 0), "Unity gave the new component another fileID.");
+            Assert.AreEqual(guid, GuidUtility.ComputeDeterministicGuid(added, 0), "Unity gave the new component another fileID.");
             GUID addedGuid = CreateGuid(added);
 
-            Assert.AreEqual(GuidUtility.ComputeHash(added, sameType ? 0u : 1u), addedGuid);
+            Assert.AreEqual(GuidUtility.ComputeDeterministicGuid(added, sameType ? 0u : 1u), addedGuid);
             scene = SaveAndReopen(scene);
             added = FindRoot(scene, "Door").GetComponent<Collider>();
             Assert.AreEqual(added, GuidManager.ResolveGuid(addedGuid));
@@ -197,20 +204,20 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
             GUID first = CreateGuid(go);
-            GUID highest = Parse("ffffffffffffffffffffffffffffffff");
-            GuidRegistryUtility.Put(GuidRegistryUtility.FindRegistry(scene), highest, go);
-            AssertMain(go, first, "A higher GUID took main.");
+            GUID highest = ParseGuid("ffffffffffffffffffffffffffffffff");
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.FindRegistry(scene), highest, go);
+            AssertMainGuid(go, first, "A higher GUID took main.");
 
             GUID merged = AddMergedGuid(scene, go);
             Assert.AreEqual(3, GuidUtility.GetGuids(go).Count);
-            AssertMain(go, merged, "A lower GUID didn't take main.");
+            AssertMainGuid(go, merged, "A lower GUID didn't take main.");
             Assert.AreEqual(merged, CreateGuid(go), "Create GUID gives back the main GUID.");
 
             Assert.IsTrue(GuidUtility.RemoveGuid(go, highest));
-            AssertMain(go, merged, "Removing a higher GUID changed main.");
+            AssertMainGuid(go, merged, "Removing a higher GUID changed main.");
 
             Assert.IsTrue(GuidUtility.RemoveGuid(go, merged));
-            AssertMain(go, first, "Removing main didn't make the lowest remaining GUID main.");
+            AssertMainGuid(go, first, "Removing main didn't make the lowest remaining GUID main.");
         }
 
         [Test]
@@ -219,13 +226,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene scene = CreateScene();
             GameObject go = CreateGameObject(scene);
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
-            GUID high = Parse("f0000000000000000000000000000001");
-            GUID low = Parse("10000000000000000000000000000002");
+            GUID high = ParseGuid("f0000000000000000000000000000001");
+            GUID low = ParseGuid("10000000000000000000000000000002");
 
-            // A merge can leave the entries unsorted until the scene's repair runs.
-            AddRaw(registry, high, go);
-            AddRaw(registry, low, go);
-            GuidLookup.Refresh(new[] { registry });
+            // After a merge, the entries can be unsorted until the scene is repaired.
+            AddEntryUnchecked(registry, high, go);
+            AddEntryUnchecked(registry, low, go);
+            GuidLookup.RefreshRegistries(new[] { registry });
 
             Assert.IsTrue(GuidUtility.TryGetMainGuid(go, out GUID main));
             Assert.AreEqual(low, main);
@@ -251,7 +258,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             GameObject go = new GameObject("Untitled");
 
-            AssertRefused(go, GuidUtility.UntitledSceneMessage, scene);
+            AssertCreationRefused(go, GuidUtility.UntitledSceneMessage, scene);
         }
 
         [Test]
@@ -263,10 +270,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             var notInScene = ScriptableObject.CreateInstance<ScriptableObject>();
             try
             {
-                AssertRefused(CreatePrefabAsset(new GameObject("Asset"), "Asset"), GuidUtility.AssetMessage, scene);
-                AssertRefused(dontSave, GuidUtility.DontSaveMessage, scene);
-                AssertRefused(notInScene, GuidUtility.UnsupportedMessage, scene);
-                AssertRefused(null, GuidUtility.UnsupportedMessage, scene);
+                AssertCreationRefused(CreatePrefabAsset(new GameObject("Asset"), "Asset"), GuidUtility.AssetMessage, scene);
+                AssertCreationRefused(dontSave, GuidUtility.DontSaveMessage, scene);
+                AssertCreationRefused(notInScene, GuidUtility.UnsupportedMessage, scene);
+                AssertCreationRefused(null, GuidUtility.UnsupportedMessage, scene);
             }
             finally
             {
@@ -283,7 +290,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             PrefabStage stage = PrefabStageUtility.OpenPrefab(PrefabPath("Staged"));
             try
             {
-                AssertRefused(stage.prefabContentsRoot, GuidUtility.PrefabStageMessage, stage.scene);
+                AssertCreationRefused(stage.prefabContentsRoot, GuidUtility.PrefabStageMessage, stage.scene);
             }
             finally
             {
@@ -299,9 +306,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Scene scene = CreateScene();
             GuidRegistry registry = GuidRegistryUtility.GetOrCreateRegistry(scene);
 
-            Assert.IsFalse(GuidUtility.TryCreateGuid(registry, out _, out string reason));
+            Assert.IsFalse(GuidUtility.TryGetOrCreateGuid(registry, out _, out string reason));
             Assert.AreEqual(GuidUtility.RegistryMessage, reason);
-            Assert.IsFalse(GuidUtility.TryCreateGuid(registry.gameObject, out _, out reason));
+            Assert.IsFalse(GuidUtility.TryGetOrCreateGuid(registry.gameObject, out _, out reason));
             Assert.AreEqual(GuidUtility.RegistryMessage, reason);
             Assert.AreEqual(0, registry.entries.Count);
         }
@@ -342,7 +349,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                     PrefabUtility.UnloadPrefabContents(contents);
                     break;
                 case PrefabAction.UnpackCompletely:
-                    Unpack(crate, PrefabUnpackMode.Completely);
+                    UnpackInstance(crate, PrefabUnpackMode.Completely);
                     break;
             }
 
@@ -354,8 +361,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.AreEqual(new[] { lidGuid }, GuidUtility.GetGuids(instanceLid.gameObject));
             CollectionAssert.AreEqual(new[] { colliderGuid }, GuidUtility.GetGuids(instanceLid.GetComponent<BoxCollider>()));
 
-            // The normalised fileID is the same before and after an unpack, so the hash still matches.
-            Assert.AreEqual(GuidUtility.ComputeHash(instanceLid.gameObject, 0), lidGuid);
+            // The normalised fileID doesn't change when a prefab instance is unpacked, so the computed GUID is still
+            // the same.
+            Assert.AreEqual(GuidUtility.ComputeDeterministicGuid(instanceLid.gameObject, 0), lidGuid);
             AssertNoGuidData(PrefabPath("Crate"), crateGuid, lidGuid, colliderGuid);
         }
 
@@ -378,7 +386,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             EditorSceneManager.SaveScene(scene);
             string first = ReadEntries(path);
 
-            // A second person creates the same GUIDs, in another order, in the same scene file.
+            // This stands for a second person who creates GUIDs in the same scene file, but in another order.
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             File.Copy(backup, path, true);
             File.Delete(backup);
@@ -406,15 +414,15 @@ namespace EmreeDev.UnityGuidReference.Tests
             CollectionAssert.AreEqual(new[] { guid }, GuidUtility.GetGuids(go));
         }
 
-        private static void AssertMain(Object target, GUID expected, string message)
+        private static void AssertMainGuid(Object target, GUID expected, string message)
         {
             Assert.IsTrue(GuidUtility.TryGetMainGuid(target, out GUID main), message);
             Assert.AreEqual(expected, main, message);
         }
 
-        private static void AssertRefused(Object target, string message, Scene scene)
+        private static void AssertCreationRefused(Object target, string message, Scene scene)
         {
-            Assert.IsFalse(GuidUtility.TryCreateGuid(target, out _, out string reason));
+            Assert.IsFalse(GuidUtility.TryGetOrCreateGuid(target, out _, out string reason));
             Assert.AreEqual(message, reason);
             Assert.IsNull(GuidRegistryUtility.FindRegistry(scene), "A refused GUID must write nothing.");
         }
@@ -430,7 +438,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             StringAssert.DoesNotContain("entries:", text);
         }
 
-        /// <summary>The registry's entries as Unity wrote them, from "entries:" to the next object.</summary>
+        /// <summary>
+        ///     Returns the text of the registry's entries in the scene file, from "entries:" to the next object.
+        /// </summary>
         private static string ReadEntries(string scenePath)
         {
             string text = File.ReadAllText(scenePath);

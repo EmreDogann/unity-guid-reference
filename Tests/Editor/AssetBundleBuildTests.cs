@@ -12,8 +12,8 @@ using UnityEngine.SceneManagement;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     AssetBundle builds of a scene that no registry entry was saved in. GuidReferencePlayModeTests checks that such
-    ///     references resolve in a player.
+    ///     Builds AssetBundles from a scene that was saved without registry entries.
+    ///     <see cref="GuidReferencePlayModeTests" /> checks that such references resolve in a player.
     /// </summary>
     [Explicit]
     [Category("PlayerBuild")]
@@ -49,8 +49,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
         }
 
-        /// <returns>Each scene the build processed, with the objects its registry lists.</returns>
-        private static string[] Build()
+        /// <summary>Returns each scene that the build processed, with the objects that its registry lists.</summary>
+        private static string[] BuildAndGetProcessedScenes()
         {
             _processed = new List<string>();
             Directory.CreateDirectory(BuildFolder);
@@ -65,8 +65,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void NewReferences_ReachTheNextBuild_WithoutAChangeToTheScene([Values] bool isOpen)
         {
             string path = _targets.path;
-            SaveReference("Cube", FindRoot(_targets, "Cube"));
-            SaveReference("Lid", FindRoot(_targets, "Crate").transform.GetChild(0).gameObject);
+            SaveReferenceAsset("Cube", FindRoot(_targets, "Cube"));
+            SaveReferenceAsset("Lid", FindRoot(_targets, "Crate").transform.GetChild(0).gameObject);
             string lid = AssetPath("Lid");
             string lidContent = File.ReadAllText(lid);
             Assert.IsTrue(AssetDatabase.DeleteAsset(lid));
@@ -76,20 +76,20 @@ namespace EmreeDev.UnityGuidReference.Tests
                 EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             }
 
-            // As version control leaves a file that isn't checked out.
+            // Some version control systems make files read-only until they are checked out.
             File.SetAttributes(path, FileAttributes.ReadOnly);
             try
             {
-                CollectionAssert.AreEqual(new[] { "Targets: Cube", "Unreferenced: " }, Build());
-                CollectionAssert.IsEmpty(Build(), "Nothing changed.");
+                CollectionAssert.AreEqual(new[] { "Targets: Cube", "Unreferenced: " }, BuildAndGetProcessedScenes());
+                CollectionAssert.IsEmpty(BuildAndGetProcessedScenes(), "Nothing changed.");
 
                 File.WriteAllText(lid, lidContent);
                 AssetDatabase.Refresh();
-                CollectionAssert.AreEqual(new[] { "Targets: Cube, Lid" }, Build());
-                CollectionAssert.IsEmpty(Build(), "Nothing changed.");
+                CollectionAssert.AreEqual(new[] { "Targets: Cube, Lid" }, BuildAndGetProcessedScenes());
+                CollectionAssert.IsEmpty(BuildAndGetProcessedScenes(), "Nothing changed.");
 
                 Assert.IsTrue(AssetDatabase.DeleteAsset(lid));
-                CollectionAssert.AreEqual(new[] { "Targets: Cube" }, Build());
+                CollectionAssert.AreEqual(new[] { "Targets: Cube" }, BuildAndGetProcessedScenes());
 
                 CollectionAssert.AreEqual(scene, File.ReadAllBytes(path), "The build wrote to the scene.");
                 Assert.AreEqual(isOpen, _targets.isLoaded);
@@ -101,7 +101,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
         }
 
-        /// <summary>Notes each scene after the package processed it.</summary>
+        /// <summary>Records each scene after the package has processed it.</summary>
         private sealed class Recorder : AssetPostprocessor
         {
             public override int GetPostprocessOrder()

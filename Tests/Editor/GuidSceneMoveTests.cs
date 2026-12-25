@@ -13,8 +13,8 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     A GUID target moved to another scene in the Editor takes its GUIDs to that scene's registry. Unity reports the
-    ///     move on the next update, so these tests wait a frame after each move.
+    ///     Tests that an object keeps its GUIDs when it is moved to another scene in the Editor. Unity reports the move
+    ///     on the next update, so these tests wait for a frame after each move.
     /// </summary>
     public class GuidSceneMoveTests : GuidTestFixture
     {
@@ -51,7 +51,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield return null;
             Assert.AreEqual(3, GuidRegistryUtility.FindRegistry(second).entries.Count, "Redo didn't move the GUIDs.");
 
-            // Saving warns about any cross-scene reference left in the first scene's registry.
+            // If the entry was still in the first scene's registry, saving would log a warning about a reference
+            // between scenes.
             Scene reopened = SaveAndReopen(second);
             LogAssert.NoUnexpectedReceived();
             GameObject reopenedMover = FindRoot(reopened, "Mover");
@@ -116,7 +117,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreSame(mover, GuidRegistryUtility.FindRegistry(scene).entries[0].target);
         }
 
-        /// <summary>Drops <paramref name="dragged" /> onto <paramref name="target" /> as the Hierarchy window does.</summary>
+        /// <summary>Drops an object onto another one in the same way as the Hierarchy window.</summary>
         private static void DropInHierarchy(GameObject dragged, GameObject target)
         {
             MethodInfo drop = typeof(DragAndDrop).GetMethod("DropOnHierarchyWindow", BindingFlags.NonPublic | BindingFlags.Static);
@@ -127,7 +128,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             drop.Invoke(null, new object[] { target.GetEntityId(), HierarchyDropFlags.DropUpon, null, true });
         }
 
-        /// <summary>An untitled scene can't create GUIDs, but it can take moved ones and keep them when first saved.</summary>
+        /// <summary>
+        ///     No GUIDs can be created in an untitled scene. However, it can take the GUIDs of objects that are moved
+        ///     into it, and keeps them when it is saved for the first time.
+        /// </summary>
         [UnityTest]
         public IEnumerator ReparentedIntoAnUntitledScene_TakesItsGuids_AndKeepsThemWhenSaved()
         {
@@ -159,9 +163,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID freedGuid = CreateGuid(freed);
             GUID blockedGuid = CreateGuid(blocked);
             GuidRegistry secondRegistry = GuidRegistryUtility.GetOrCreateRegistry(second);
-            AddOrphan(secondRegistry, freedGuid);
+            AddOrphanEntry(secondRegistry, freedGuid);
             GameObject holder = CreateGameObject(second, "Holder");
-            GuidRegistryUtility.Put(secondRegistry, blockedGuid, holder);
+            GuidRegistryUtility.AddEntry(secondRegistry, blockedGuid, holder);
 
             MoveToScene(freed, second);
             MoveToScene(blocked, second);
@@ -178,7 +182,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(GuidUtility.RemoveGuid(blocked, blockedGuid));
             Assert.AreEqual(holder, GetEntry(second, blockedGuid).target, "Removing the moved object's GUID removed the holder's.");
 
-            // What the warning says to do.
+            // The warning tells the user to delete the object that already has the GUID.
             Undo.DestroyObjectImmediate(holder);
             yield return null;
             Scene reopened = SaveAndReopen(second);
@@ -187,7 +191,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreSame(kept, GuidManager.ResolveGuid(blockedGuid));
         }
 
-        /// <summary>No change event reports this move, so saving either scene has to take the GUID along.</summary>
+        /// <summary>
+        ///     Unity doesn't report this move, so the GUID has to be moved when either of the two scenes is saved.
+        /// </summary>
         [Test]
         public void MoveFromCodeWithoutUndo_TakesTheGuidAlong_WhenEitherSceneIsSaved([Values("First", "Second")] string saved)
         {

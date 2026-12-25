@@ -6,7 +6,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 {
     public class GuidHashTests
     {
-        // Computed independently.
+        // The expected values were computed independently of the code that is tested here.
         [TestCase("0123456789abcdef0123456789abcdef", 1UL, 0U, "f3e47b835c8b2bf8d169d4c452553f47")]
         [TestCase("fedcba9876543210fedcba9876543210", 0x7fffffffffffffffUL, 0U, "afe70f60118645907eae9f0d9907bb82")]
         [TestCase("0123456789abcdef0123456789abcdef", 1234567890123UL, 1U, "eb91262c2d07f370a3ecc55524562770")]
@@ -14,7 +14,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             Assert.IsTrue(GUID.TryParse(sceneGuid, out GUID scene));
 
-            Assert.AreEqual(expected, GuidHash.Compute(scene, fileId, salt).ToString());
+            Assert.AreEqual(expected, GuidHash.ComputeGuid(scene, fileId, salt).ToString());
         }
 
         [TestCase(5UL, 0UL, 5UL)]

@@ -9,9 +9,9 @@ using UnityEngine.SceneManagement;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Unity doesn't document the fileID an unpacked object gets. GUIDs rely on it being
-    ///     <c>(a ^ p) &amp; 0x7fffffffffffffff</c>, so every object must keep its normalised fileID through an unpack,
-    ///     in memory and after save and reload.
+    ///     Unity doesn't document which fileID an object gets when its prefab instance is unpacked, but the GUIDs rely
+    ///     on it being <c>(a ^ p) &amp; 0x7fffffffffffffff</c>. These tests check that the normalised fileID stays the
+    ///     same after an unpack, both in memory and after saving and reopening the scene.
     /// </summary>
     public class UnpackFormulaTests : GuidTestFixture
     {
@@ -32,8 +32,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
-        ///     Unpacks completely, or one level at a time, outermost first, until no prefab instance is left. The scene
-        ///     is saved and reloaded after each unpack.
+        ///     The instance is unpacked until no prefab instance is left, starting with the outermost one. The scene is
+        ///     saved and reopened after each step.
         /// </summary>
         [Test]
         public void Unpack_KeepsNormalizedFileIds([Values] PrefabKind kind, [Values] UnpackPlan plan)
@@ -53,7 +53,7 @@ namespace EmreeDev.UnityGuidReference.Tests
                     break;
                 }
 
-                Unpack(next, plan == UnpackPlan.Completely ? PrefabUnpackMode.Completely : PrefabUnpackMode.OutermostRoot);
+                UnpackInstance(next, plan == UnpackPlan.Completely ? PrefabUnpackMode.Completely : PrefabUnpackMode.OutermostRoot);
                 CollectionAssert.AreEquivalent(before, GetNormalizedIds(instance), $"In memory after unpack {level}");
 
                 scene = SaveAndReopen(scene);
@@ -65,8 +65,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
-        ///     Overrides on the instance: an added GameObject, an added component on a nested object, and a removed
-        ///     component.
+        ///     The instance has an added GameObject, an added component on a nested object and a removed component.
         /// </summary>
         [Test]
         public void Unpack_WithInstanceOverrides_KeepsNormalizedFileIds(
@@ -86,7 +85,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             instance = FindRoot(scene, "Instance");
             Dictionary<string, ulong> before = GetNormalizedIds(instance);
 
-            Unpack(instance, mode);
+            UnpackInstance(instance, mode);
             CollectionAssert.AreEquivalent(before, GetNormalizedIds(instance), "In memory after unpack");
 
             scene = SaveAndReopen(scene);
@@ -106,7 +105,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             ((GameObject)PrefabUtility.InstantiatePrefab(plain, scene)).transform.SetParent(nestedRoot.transform);
             GameObject nested = CreatePrefabAsset(nestedRoot, "Nested");
 
-            // Saving an instance root as a new prefab makes a variant. This one also adds a nested prefab.
+            // Saving the root of an instance as a new prefab creates a variant. This variant also contains a nested
+            // prefab.
             var variantRoot = (GameObject)PrefabUtility.InstantiatePrefab(plain, scene);
             variantRoot.AddComponent<SphereCollider>();
             ((GameObject)PrefabUtility.InstantiatePrefab(nested, scene)).transform.SetParent(variantRoot.transform);
@@ -117,13 +117,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject variantOfVariant = CreatePrefabAsset(variantOfVariantRoot, "VariantOfVariant");
             Assert.AreEqual(PrefabAssetType.Variant, PrefabUtility.GetPrefabAssetType(variantOfVariant));
 
-            // Three levels: DeepNested holds Nested, which holds Plain.
+            // This prefab has three levels, because DeepNested contains Nested, which contains Plain.
             var deepRoot = new GameObject("DeepNested");
             ((GameObject)PrefabUtility.InstantiatePrefab(nested, scene)).transform.SetParent(deepRoot.transform);
             new GameObject("DeepOwn").AddComponent<CapsuleCollider>().transform.SetParent(deepRoot.transform);
             GameObject deepNested = CreatePrefabAsset(deepRoot, "DeepNested");
 
-            // A variant whose base holds a nested prefab, overriding something inside the nested one.
+            // The base of this variant contains a nested prefab, and the variant overrides an object inside of it.
             var variantOfNestedRoot = (GameObject)PrefabUtility.InstantiatePrefab(deepNested, scene);
             variantOfNestedRoot.GetComponentInChildren<BoxCollider>().gameObject.AddComponent<SphereCollider>();
             GameObject variantOfNested = CreatePrefabAsset(variantOfNestedRoot, "VariantOfNested");
@@ -140,7 +140,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             };
         }
 
-        /// <summary>Every GameObject and component below the root, keyed by sibling-index path and component index.</summary>
+        /// <summary>
+        ///     Returns the normalised fileIDs of all GameObjects and components below the root. The keys are made from
+        ///     sibling and component indexes, because names don't have to be unique.
+        /// </summary>
         private static Dictionary<string, ulong> GetNormalizedIds(GameObject root)
         {
             var ids = new Dictionary<string, ulong>();

@@ -11,21 +11,18 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Base class for tests that need saved scenes. Every scene and prefab a test makes lives in
-    ///     <see cref="TempFolder" />. Each helper that stands for a user action records it in its own Undo group.
+    ///     This is the base class for tests that need saved scenes and prefabs, which are created in
+    ///     <see cref="TempFolder" />. The test runner starts in an untitled scene, where objects have no
+    ///     <see cref="GlobalObjectId" />, so tests that need GUIDs must call <see cref="CreateScene" /> first.
     /// </summary>
-    /// <remarks>
-    ///     The test runner starts in an untitled scene, where objects have no <see cref="GlobalObjectId" />.
-    ///     Tests that touch GUIDs must call <see cref="CreateScene" /> first.
-    /// </remarks>
     public abstract class GuidTestFixture
     {
         protected const string TempFolder = "Assets/__GuidTests";
 
-        /// <summary>The counts of every delete warning since the test started.</summary>
+        /// <summary>Contains the number of orphans for each deletion warning that was shown during the test.</summary>
         protected static readonly List<int> DeleteWarnings = new List<int>();
 
-        /// <summary>The answer the delete warning gets: true to undo.</summary>
+        /// <summary>Set this to true to undo the deletion when the warning is shown.</summary>
         protected static bool UndoOnDeleteWarning;
 
         [SetUp]
@@ -34,13 +31,15 @@ namespace EmreeDev.UnityGuidReference.Tests
             DeleteTempFolder();
             AssetDatabase.CreateFolder("Assets", "__GuidTests");
 
-            // Unity gives a scene made at the same path the same asset GUID again.
-            ReferencedObjects.Forget();
+            // Unity gives a new scene the same asset GUID as an earlier one at the same path, so the results of earlier
+            // tests have to be cleared.
+            ReferencedObjects.ClearAll();
 
-            // A background scan would change what waits, and how many passes run.
+            // A background scan could still be running. It has to finish first, because it would change which lookups
+            // wait and how often scenes are searched.
             Assert.IsNotNull(GuidReferenceIndex.Current);
 
-            // A modal dialog would stop the test run.
+            // The warning is answered here, because a modal dialog would stop the test run.
             DeleteWarnings.Clear();
             UndoOnDeleteWarning = false;
             GuidDeleteWarning.Ask = count =>
@@ -53,14 +52,14 @@ namespace EmreeDev.UnityGuidReference.Tests
         [TearDown]
         public void TearDownTempFolder()
         {
-            // Unload the test scenes before their files go. A single new scene replaces all open scenes
-            // without asking to save them.
+            // The test scenes must be closed before their files are deleted. Opening a single new scene closes them
+            // without asking to save.
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             Undo.ClearAll();
             DeleteTempFolder();
 
-            // Shows the dialog again.
-            GuidDeleteWarning.Discard();
+            // From now on, the real dialog is shown again.
+            GuidDeleteWarning.DiscardQueuedWarning();
             GuidDeleteWarning.Ask = null;
         }
 
@@ -72,66 +71,72 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
         }
 
-        /// <summary>A GUID no hash produces, as a version control merge can leave one.</summary>
+        /// <summary>
+        ///     This GUID isn't computed from an object. A version control merge can leave GUIDs that don't match their
+        ///     object anymore.
+        /// </summary>
         protected const string MergedGuidText = "00000000000000000000000000000abc";
 
-        /// <summary>Creates a GUID for <paramref name="target" />, which must be allowed one.</summary>
         protected static GUID CreateGuid(Object target)
         {
-            Assert.IsTrue(GuidUtility.TryCreateGuid(target, out GUID guid, out string reason), reason);
+            Assert.IsTrue(GuidUtility.TryGetOrCreateGuid(target, out GUID guid, out string reason), reason);
             return guid;
         }
 
-        /// <summary>Assigns <paramref name="target" /> to the reference at <paramref name="path" />, as its field does.</summary>
-        internal static GUID Assign(Object holder, string path, Object target)
+        /// <summary>
+        ///     Assigns the target to the reference at the property path, in the same way as the field in the Inspector.
+        /// </summary>
+        internal static GUID AssignReference(Object holder, string path, Object target)
         {
             using var serializedObject = new SerializedObject(holder);
             SerializedProperty property = serializedObject.FindProperty(path);
-            Assert.IsTrue(GuidReferenceUtility.TryAssign(property, target, out string reason), reason);
+            Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(property, target, out string reason), reason);
             return GuidReferenceUtility.GetGuid(property);
         }
 
         /// <summary>
-        ///     Saves a new asset with a reference to <paramref name="target" />, whose GUID only the asset then has.
+        ///     Saves a new asset with a reference to the target. The target's registry entry is removed, so that only
+        ///     the asset has the GUID.
         /// </summary>
-        protected static GUID SaveReference(string name, Object target)
+        protected static GUID SaveReferenceAsset(string name, Object target)
         {
             var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
             AssetDatabase.CreateAsset(asset, AssetPath(name));
-            GUID guid = Assign(asset, "reference", target);
+            GUID guid = AssignReference(asset, "reference", target);
             Assert.IsTrue(SceneObjects.TryGetScene(target, out Scene scene));
             DestroyRegistry(scene);
             AssetDatabase.SaveAssets();
             return guid;
         }
 
-        internal static GUID Parse(string text)
+        internal static GUID ParseGuid(string text)
         {
-            return RuntimeTestData.Parse(text);
+            return RuntimeTestData.ParseGuid(text);
         }
 
         /// <summary>
-        ///     Adds a second GUID for <paramref name="target" />, as a version control merge leaves one: an entry the
-        ///     hash didn't make. It sorts below any hash.
+        ///     Adds a second GUID for the target, which wasn't computed from the object. A merge can leave such an
+        ///     entry, and this GUID is lower than any computed one, so it becomes the main GUID.
         /// </summary>
         protected static GUID AddMergedGuid(Scene scene, Object target)
         {
-            GUID merged = Parse(MergedGuidText);
-            GuidRegistryUtility.Put(GuidRegistryUtility.GetOrCreateRegistry(scene), merged, target);
+            GUID merged = ParseGuid(MergedGuidText);
+            GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(scene), merged, target);
             return merged;
         }
 
-        /// <summary>Appends an entry as a merge would, unsorted and unchecked.</summary>
-        internal static void AddRaw(GuidRegistry registry, GUID guid, Object target)
+        /// <summary>
+        ///     Appends an entry without sorting or checking it, which is what a merge can leave in the scene file.
+        /// </summary>
+        internal static void AddEntryUnchecked(GuidRegistry registry, GUID guid, Object target)
         {
             registry.entries.Add(GuidRegistryUtility.CreateEntry(guid, target));
         }
 
-        /// <summary>Adds an entry for <paramref name="guid" /> whose target is then destroyed.</summary>
-        internal static void AddOrphan(GuidRegistry registry, GUID guid)
+        internal static void AddOrphanEntry(GuidRegistry registry, GUID guid)
         {
             GameObject doomed = CreateGameObject(registry.gameObject.scene, "Doomed");
-            GuidRegistryUtility.Put(registry, guid, doomed);
+            GuidRegistryUtility.AddEntry(registry, guid, doomed);
             Object.DestroyImmediate(doomed);
         }
 
@@ -142,7 +147,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             return registry.entries.Single(entry => entry.guid == guid.ToString());
         }
 
-        /// <summary>Leaves the scene's GUIDs only in the references to them.</summary>
+        /// <summary>Destroys the scene's registry, so that only references have the GUIDs of its objects.</summary>
         internal static void DestroyRegistry(Scene scene)
         {
             Object.DestroyImmediate(GuidRegistryUtility.FindRegistry(scene).gameObject);
@@ -172,8 +177,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
-        ///     Creates an empty scene and saves it to <see cref="TempFolder" />. The first scene of a test
-        ///     replaces whatever is open; later ones open next to it.
+        ///     Creates an empty scene and saves it in <see cref="TempFolder" />. The scene replaces the open scenes
+        ///     unless <paramref name="additive" /> is true.
         /// </summary>
         protected static Scene CreateScene(string name = "TestScene", bool additive = false)
         {
@@ -183,7 +188,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             return scene;
         }
 
-        /// <summary>Creates a GameObject in <paramref name="scene" />, recorded for Undo like a user creation.</summary>
         protected static GameObject CreateGameObject(Scene scene, string name = "GameObject")
         {
             Undo.IncrementCurrentGroup();
@@ -194,8 +198,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
-        ///     Saves every open scene, closes them all and opens them again from disk, keeping which scene is
-        ///     active. Returns the reloaded copy of <paramref name="scene" />.
+        ///     Saves all open scenes and opens them again from disk. Returns the reopened version of
+        ///     <paramref name="scene" />.
         /// </summary>
         protected static Scene SaveAndReopen(Scene scene)
         {
@@ -213,8 +217,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
-        ///     File &gt; Save As: writes <paramref name="scene" /> to a new file, and the open scene then refers
-        ///     to that file. The original file stays as it was last saved.
+        ///     Does the same as File &gt; Save As, so the open scene belongs to the new file afterwards. The original
+        ///     file stays as it was last saved.
         /// </summary>
         protected static string SaveSceneAs(Scene scene, string newName)
         {
@@ -224,7 +228,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             return newPath;
         }
 
-        /// <summary>Duplicates a scene file as the Project window does. The copy gets a new asset GUID.</summary>
+        /// <summary>
+        ///     Duplicates a scene file in the same way as the Project window, which gives the copy a new asset GUID.
+        /// </summary>
         protected static string CopySceneFile(string scenePath, string newName)
         {
             string newPath = ScenePath(newName);
@@ -233,8 +239,8 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
-        ///     Turns a scene GameObject into a prefab asset and connects it, as dragging it into the Project
-        ///     window does. <paramref name="go" /> becomes an instance of the returned asset.
+        ///     Creates a prefab in the same way as dragging a GameObject into the Project window, so the GameObject
+        ///     becomes an instance of the new prefab.
         /// </summary>
         protected static GameObject CreatePrefabByDragging(GameObject go, string name)
         {
@@ -244,7 +250,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             return asset;
         }
 
-        /// <summary>Saves a hierarchy as a prefab asset without connecting it. The scene copy is destroyed.</summary>
+        /// <summary>
+        ///     Saves a hierarchy as a prefab and destroys the original, so no instance is left in the scene.
+        /// </summary>
         protected static GameObject CreatePrefabAsset(GameObject root, string name)
         {
             GameObject asset = PrefabUtility.SaveAsPrefabAsset(root, PrefabPath(name));
@@ -273,13 +281,12 @@ namespace EmreeDev.UnityGuidReference.Tests
             PrefabUtility.ApplyPrefabInstance(instanceRoot, InteractionMode.UserAction);
         }
 
-        protected static void Unpack(GameObject instanceRoot, PrefabUnpackMode mode)
+        protected static void UnpackInstance(GameObject instanceRoot, PrefabUnpackMode mode)
         {
             Undo.IncrementCurrentGroup();
             PrefabUtility.UnpackPrefabInstance(instanceRoot, mode, InteractionMode.UserAction);
         }
 
-        /// <summary>Moves a root GameObject to another open scene, recorded for Undo.</summary>
         protected static void MoveToScene(GameObject root, Scene scene)
         {
             Assert.IsNull(root.transform.parent, "Only root GameObjects can move between scenes.");

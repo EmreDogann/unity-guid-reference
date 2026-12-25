@@ -5,16 +5,14 @@ using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference
 {
-    /// <summary>
-    ///     GameObjects and components: the scene objects a GUID can belong to.
-    /// </summary>
+    /// <summary>Contains helpers for the objects that can have a GUID, which are GameObjects and components.</summary>
     internal static class SceneObjects
     {
         /// <summary>
-        ///     <paramref name="target" /> is the object its GUID belongs to.
-        ///     <paramref name="go" /> is the GameObject that holds the target.
+        ///     Finds the object that has the GUID of <paramref name="obj" />, and the GameObject that it belongs to. A
+        ///     Transform has no GUID of its own and shares the one of its GameObject.
         /// </summary>
-        internal static bool GetGuidTarget(Object obj, out Object target, out GameObject go)
+        internal static bool TryGetGuidTarget(Object obj, out Object target, out GameObject go)
         {
             switch (obj)
             {
@@ -39,7 +37,7 @@ namespace EmreeDev.UnityGuidReference
 
         internal static bool TryGetScene(Object target, out Scene scene)
         {
-            if (!GetGuidTarget(target, out _, out GameObject go))
+            if (!TryGetGuidTarget(target, out _, out GameObject go))
             {
                 scene = default;
                 return false;
@@ -50,10 +48,10 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     <paramref name="target" /> as a <paramref name="type" />, or its Transform if it's a GameObject and a
-        ///     Transform is asked for, otherwise null.
+        ///     Returns <paramref name="target" /> as a <paramref name="type" />, or null if it has another type. A
+        ///     GameObject can also be returned as its Transform, because the two share a GUID.
         /// </summary>
-        internal static Object As(Object target, Type type)
+        internal static Object CastTarget(Object target, Type type)
         {
             if (type.IsInstanceOfType(target))
             {

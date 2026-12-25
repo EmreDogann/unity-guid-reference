@@ -4,10 +4,13 @@ using UnityEngine;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>Holds GUID references at every depth a scene can serialize them.</summary>
+    /// <summary>Has GUID references at every depth at which a scene can serialize them.</summary>
     public class NestedReferenceHolder : MonoBehaviour
     {
-        /// <summary>Named like a reference's own field, but it isn't one.</summary>
+        /// <summary>
+        ///     This field has the same name as the GUID field inside a reference, but it isn't part of one and must not
+        ///     be cleared.
+        /// </summary>
         public string guid;
 
         public GuidReference[] array = new GuidReference[0];

@@ -3,10 +3,10 @@ using UnityEngine;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
-    /// <summary>Resolves a reference in its Awake, when its scene is still loading.</summary>
+    /// <summary>Resolves a reference in its Awake, when its scene hasn't finished loading.</summary>
     public class AwakeReference : MonoBehaviour
     {
-        /// <summary>Raised before the object resolves its own reference.</summary>
+        /// <summary>This is raised in Awake, before the object resolves its own reference.</summary>
         public static event Action Awoken;
 
         public GuidReference reference = new GuidReference();

@@ -12,7 +12,6 @@ namespace EmreeDev.UnityGuidReference.Editor
     /// </summary>
     internal static class GuidReferenceUtility
     {
-        /// <summary>The type <paramref name="property" />'s reference resolves to.</summary>
         internal static Type GetTargetType(SerializedProperty property)
         {
             return property.boxedValue is GuidReferenceBase reference ? reference.TargetType : typeof(GameObject);
@@ -34,30 +33,32 @@ namespace EmreeDev.UnityGuidReference.Editor
             return property.FindPropertyRelative(GuidReferenceBase.CachedNameField)?.stringValue;
         }
 
-        /// <summary>The path of the target's scene, or null if that's unknown or gone.</summary>
+        /// <summary>
+        ///     Returns the path of the target's scene, or null if the scene is unknown or no longer exists.
+        /// </summary>
         internal static string GetCachedScenePath(SerializedProperty property)
         {
-            CachedTarget.TryParse(GetCachedTarget(property), out CachedTarget target);
+            CachedTarget.TryParseReferenceLine(GetCachedTarget(property), out CachedTarget target);
             string path = AssetDatabase.GUIDToAssetPath(target.Scene);
             return AssetDatabase.AssetPathExists(path) ? path : null;
         }
 
         /// <summary>
-        ///     Points the reference at <paramref name="obj" />'s main GUID, created if it has none, or clears it for null.
-        ///     The change is applied, in one Undo step with the GUID.
+        ///     Points the reference at <paramref name="obj" />, or clears it if <paramref name="obj" /> is null. If the
+        ///     object has no GUID yet, one is created in the same Undo step.
         /// </summary>
-        internal static bool TryAssign(SerializedProperty property, Object obj, out string reason)
+        internal static bool TryAssignTarget(SerializedProperty property, Object obj, out string reason)
         {
             using (new UndoGroup("Assign GUID Reference"))
             {
                 if (!obj)
                 {
-                    Clear(property);
+                    ClearReference(property);
                     reason = null;
                 }
-                else if (GuidUtility.TryCreateGuid(obj, out GUID guid, out reason))
+                else if (GuidUtility.TryGetOrCreateGuid(obj, out GUID guid, out reason))
                 {
-                    Write(property, guid, obj);
+                    WriteReference(property, guid, obj);
                 }
                 else
                 {
@@ -70,26 +71,25 @@ namespace EmreeDev.UnityGuidReference.Editor
             return true;
         }
 
-        internal static void Clear(SerializedProperty property)
+        internal static void ClearReference(SerializedProperty property)
         {
             property.FindPropertyRelative(GuidReferenceBase.GuidField).stringValue = string.Empty;
             property.FindPropertyRelative(GuidReferenceBase.CachedTargetField).stringValue = string.Empty;
             property.FindPropertyRelative(GuidReferenceBase.CachedNameField).stringValue = string.Empty;
         }
 
-        private static void Write(SerializedProperty property, GUID guid, Object obj)
+        private static void WriteReference(SerializedProperty property, GUID guid, Object obj)
         {
             property.FindPropertyRelative(GuidReferenceBase.GuidField).stringValue = guid.ToString();
-            property.FindPropertyRelative(GuidReferenceBase.CachedTargetField).stringValue = CachedTarget.Describe(guid, obj);
+            property.FindPropertyRelative(GuidReferenceBase.CachedTargetField).stringValue = CachedTarget.FormatReferenceLine(guid, obj);
             property.FindPropertyRelative(GuidReferenceBase.CachedNameField).stringValue =
                 EditorGUIUtility.ObjectContent(obj, obj.GetType()).text;
         }
 
         /// <summary>
-        ///     Clears the references inside <paramref name="scene" /> that hold one of <paramref name="guids" />.
+        ///     Clears the references in the scene that use one of the GUIDs, and returns how many were cleared.
         /// </summary>
-        /// <returns>The number of references cleared.</returns>
-        internal static int ClearReferences(Scene scene, ICollection<string> guids)
+        internal static int ClearReferencesInScene(Scene scene, ICollection<string> guids)
         {
             if (guids.Count == 0)
             {
@@ -101,10 +101,10 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 foreach (MonoBehaviour behaviour in root.GetComponentsInChildren<MonoBehaviour>(true))
                 {
-                    // Null for a missing script.
+                    // A component with a missing script is null.
                     if (behaviour)
                     {
-                        cleared += ClearReferences(behaviour, guids);
+                        cleared += ClearReferencesInObject(behaviour, guids);
                     }
                 }
             }
@@ -112,14 +112,14 @@ namespace EmreeDev.UnityGuidReference.Editor
             return cleared;
         }
 
-        private static int ClearReferences(Object obj, ICollection<string> guids)
+        private static int ClearReferencesInObject(Object obj, ICollection<string> guids)
         {
             using var serializedObject = new SerializedObject(obj);
             SerializedProperty iterator = serializedObject.GetIterator();
             int cleared = 0;
             bool enter = true;
 
-            // Managed references can form a cycle.
+            // Managed references can form a cycle, so each of them is only entered once.
             var entered = new HashSet<long>();
             while (iterator.Next(enter))
             {
@@ -141,7 +141,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 SerializedProperty reference = serializedObject.FindProperty(path.Substring(0, parentEnd));
                 if (reference is { propertyType: SerializedPropertyType.Generic } && reference.boxedValue is GuidReferenceBase)
                 {
-                    Clear(reference);
+                    ClearReference(reference);
                     cleared++;
                 }
             }

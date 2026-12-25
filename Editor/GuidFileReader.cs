@@ -8,13 +8,13 @@ using GUID = UnityEngine.GUID;
 
 namespace EmreeDev.UnityGuidReference.Editor
 {
-    /// <summary>What a file holds, as last saved.</summary>
+    /// <summary>Holds the references and registered GUIDs that were found in a saved file.</summary>
     internal sealed class FileGuids
     {
-        /// <summary>The targets of its references, each once.</summary>
+        /// <summary>Each target is listed once, even if the file references it several times.</summary>
         internal readonly CachedTarget[] References;
 
-        /// <summary>The GUIDs in its registry, with or without a target.</summary>
+        /// <summary>These are the GUIDs in the file's registry, including those of orphans.</summary>
         internal readonly GUID[] Registered;
 
         internal FileGuids(CachedTarget[] references, GUID[] registered)
@@ -31,19 +31,24 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
     }
 
-    /// <summary>Finds the lines of <see cref="CachedTarget" /> in a text or binary file, on any thread.</summary>
+    /// <summary>
+    ///     Finds the lines that <see cref="CachedTarget" /> writes in text and binary files. It can be used on any
+    ///     thread.
+    /// </summary>
     internal static class GuidFileReader
     {
         internal const int BufferSize = 1 << 18;
 
-        /// <summary>More than the longest line.</summary>
+        /// <summary>Every line is shorter than this.</summary>
         internal const int MaxLineLength = 1024;
 
         private static readonly byte[] Marker = Encoding.ASCII.GetBytes(CachedTarget.Marker);
 
-        /// <param name="path">The file's path on disk.</param>
-        /// <param name="bufferSize">At least twice <see cref="MaxLineLength" />.</param>
-        internal static FileGuids Read(string path, int bufferSize = BufferSize)
+        /// <param name="path">The path of the file on disk, which isn't the asset path for files in packages.</param>
+        /// <param name="bufferSize">
+        ///     The size of the pieces that the file is read in. It must be at least twice <see cref="MaxLineLength" />.
+        /// </param>
+        internal static FileGuids ReadGuids(string path, int bufferSize = BufferSize)
         {
             var references = new List<CachedTarget>();
             var registered = new List<GUID>();
@@ -55,9 +60,10 @@ namespace EmreeDev.UnityGuidReference.Editor
             while ((read = stream.Read(buffer, kept, buffer.Length - kept)) > 0)
             {
                 int filled = kept + read;
-                Scan(buffer.AsSpan(0, filled), references, registered);
+                CollectTargets(buffer.AsSpan(0, filled), references, registered);
 
-                // The end is searched again, as a line may go on in the next piece.
+                // A line can continue in the next piece, so the end of this piece is searched again together with the
+                // next one.
                 kept = Math.Min(filled, MaxLineLength);
                 Buffer.BlockCopy(buffer, filled - kept, buffer, 0, kept);
             }
@@ -66,12 +72,12 @@ namespace EmreeDev.UnityGuidReference.Editor
             return new FileGuids(references.Distinct().ToArray(), registered.Distinct().ToArray());
         }
 
-        private static void Scan(ReadOnlySpan<byte> bytes, List<CachedTarget> references, List<GUID> registered)
+        private static void CollectTargets(ReadOnlySpan<byte> bytes, List<CachedTarget> references, List<GUID> registered)
         {
             for (int found; (found = bytes.IndexOf(Marker)) >= 0;)
             {
                 bytes = bytes.Slice(found + Marker.Length);
-                if (!CachedTarget.TryRead(bytes.Slice(0, Math.Min(MaxLineLength, bytes.Length)), out CachedTarget target, out bool isEntry))
+                if (!CachedTarget.TryParseAfterMarker(bytes.Slice(0, Math.Min(MaxLineLength, bytes.Length)), out CachedTarget target, out bool isEntry))
                 {
                     continue;
                 }

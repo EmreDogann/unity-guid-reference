@@ -10,8 +10,8 @@ using GUID = UnityEngine.GUID;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     A project-wide index of all GUID references. Used for baking during build, and reference repairing.
-    ///     Kept up to date as Unity imports files, and cached in the Library folder.
+    ///     Lists the GUID references and registry entries in all files of the project. It is updated whenever Unity
+    ///     imports files, and is cached in the Library folder.
     /// </summary>
     internal sealed class GuidReferenceIndex
     {
@@ -19,144 +19,148 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private const int BackgroundThreads = 2;
 
-        /// <summary>The files that can hold a reference.</summary>
+        /// <summary>Only files with these extensions can have references to scene objects.</summary>
         private static readonly string[] Extensions = { ".unity", ".prefab", ".asset", ".playable", ".controller" };
 
-        // Lazy constructed.
+        // The index is only loaded or built when it is first needed.
         private static GuidReferenceIndex _current;
         private static int _progressId;
 
-        // By asset path, without empty ones.
+        // The keys are asset paths, and files without any references or registry entries are left out.
         private readonly Dictionary<string, FileGuids> _files = new Dictionary<string, FileGuids>(StringComparer.Ordinal);
 
-        // The cache may lack what Unity imported without this package.
+        // A cached index can be incomplete, because files that were imported while this package wasn't installed are
+        // missing from it.
         private bool _isFromCache;
 
-        /// <summary>The project's index. Waits for the background scan if that still runs.</summary>
-        internal static GuidReferenceIndex Current => Existing ?? Make();
+        /// <summary>Gets the project's index. If there is none yet, this waits until all files are read.</summary>
+        internal static GuidReferenceIndex Current => Existing ?? BuildAndSaveCurrent();
 
-        /// <summary>The project's index, or null if there is none yet.</summary>
-        internal static GuidReferenceIndex Existing => _current ??= Scan == null ? Load(CachePath) : null;
+        /// <summary>Gets the project's index, or null if there is none yet.</summary>
+        internal static GuidReferenceIndex Existing => _current ??= BackgroundScan == null ? LoadCache(CachePath) : null;
 
-        /// <summary>The background scan that makes the index, or null if none runs.</summary>
-        internal static GuidFileScan Scan { get; private set; }
+        /// <summary>Gets the scan that builds the index in the background, or null if none is running.</summary>
+        internal static GuidFileScan BackgroundScan { get; private set; }
 
-        /// <summary>The files with a reference or a registry entry, by asset path.</summary>
         internal IReadOnlyDictionary<string, FileGuids> Files => _files;
 
-        /// <summary>The targets of every file's references. One can come several times.</summary>
+        /// <summary>
+        ///     Gets the targets of all references. A target is listed several times if several files reference it.
+        /// </summary>
         internal IEnumerable<CachedTarget> References => _files.Values.SelectMany(file => file.References);
 
-        /// <summary>Ends the background scan, or reads every file if none runs.</summary>
-        private static GuidReferenceIndex Make()
+        /// <summary>Waits for the background scan to finish, or reads all files if no scan is running.</summary>
+        private static GuidReferenceIndex BuildAndSaveCurrent()
         {
-            GuidFileScan scan = TakeScan() ?? CreateScan();
-            scan.Finish();
+            GuidFileScan scan = DetachBackgroundScan() ?? CreateProjectScan();
+            scan.WaitAndUpdateIndex();
             _current = scan.Index;
-            _current.Save(CachePath);
-            SceneBuildDependencies.RequestUpdate();
+            _current.SaveCache(CachePath);
+            SceneBuildDependencies.RequestDependencyUpdate();
             return _current;
         }
 
-        /// <summary>Reads every file for a build, unless that was done since the last script reload.</summary>
-        internal static void EnsureComplete()
+        /// <summary>
+        ///     Reads all files before a build, because a cached index can be incomplete. This is skipped if the files
+        ///     were already read since the last script reload.
+        /// </summary>
+        internal static void EnsureBuiltFromFiles()
         {
             if (_current == null || _current._isFromCache)
             {
-                Make();
-                ReferencedObjects.OnReferencesChanged();
+                BuildAndSaveCurrent();
+                ReferencedObjects.ClearTargets();
             }
         }
 
         [InitializeOnLoadMethod]
-        private static void ScanIfNeeded()
+        private static void StartScanIfNoIndex()
         {
-            // Nobody works in batch mode, so there the first use builds the index.
+            // In batch mode, the index may never be needed, so it is only built when something uses it.
             if (Application.isBatchMode)
             {
                 return;
             }
 
-            // When the Editor starts, this is behind its splash screen, before Unity imports what changed.
             if (Existing == null)
             {
-                StartScan(BackgroundThreads);
+                StartBackgroundScan(BackgroundThreads);
             }
 
-            // The game's lookups must not have to wait.
+            // The scan has to finish before Play Mode starts, so that lookups in the game never have to wait for it.
             EditorApplication.playModeStateChanged += state =>
             {
-                if (state == PlayModeStateChange.ExitingEditMode && Scan != null)
+                if (state == PlayModeStateChange.ExitingEditMode && BackgroundScan != null)
                 {
                     _ = Current;
                 }
             };
 
-            AssemblyReloadEvents.beforeAssemblyReload += StopScan;
-            EditorApplication.quitting += StopScan;
+            AssemblyReloadEvents.beforeAssemblyReload += CancelBackgroundScan;
+            EditorApplication.quitting += CancelBackgroundScan;
         }
 
-        /// <summary>Makes the index anew in the background.</summary>
-        internal static void StartScan(int threads)
+        /// <summary>Discards the current index and builds a new one in the background.</summary>
+        internal static void StartBackgroundScan(int threads)
         {
-            StopScan();
+            CancelBackgroundScan();
             _current = null;
-            Scan = CreateScan();
-            Scan.UseThreads(threads);
+            BackgroundScan = CreateProjectScan();
+            BackgroundScan.EnsureThreadCount(threads);
             _progressId = Progress.Start("Looking for GUID references", "Reading the project's files");
-            EditorApplication.update += FollowScan;
+            EditorApplication.update += PollBackgroundScan;
         }
 
-        private static void FollowScan()
+        private static void PollBackgroundScan()
         {
-            // Unity still calls this if an earlier callback in the same update ended the scan.
-            if (Scan == null)
+            // Unity still calls this method if an earlier callback in the same update has ended the scan.
+            if (BackgroundScan == null)
             {
                 return;
             }
 
-            Progress.Report(_progressId, Scan.Progress);
-            if (Scan.IsDone)
+            Progress.Report(_progressId, BackgroundScan.Progress);
+            if (BackgroundScan.IsDone)
             {
                 _ = Current;
             }
         }
 
-        private static void StopScan()
+        private static void CancelBackgroundScan()
         {
-            TakeScan()?.Stop();
+            DetachBackgroundScan()?.CancelAndWait();
         }
 
-        private static GuidFileScan TakeScan()
+        private static GuidFileScan DetachBackgroundScan()
         {
-            GuidFileScan scan = Scan;
+            GuidFileScan scan = BackgroundScan;
             if (scan != null)
             {
-                Scan = null;
-                EditorApplication.update -= FollowScan;
+                BackgroundScan = null;
+                EditorApplication.update -= PollBackgroundScan;
                 Progress.Remove(_progressId);
             }
 
             return scan;
         }
 
-        /// <summary>A scan of every file in the project.</summary>
-        private static GuidFileScan CreateScan()
+        private static GuidFileScan CreateProjectScan()
         {
-            return new GuidFileScan(new GuidReferenceIndex(), AssetDatabase.GetAllAssetPaths().Where(IsIndexed));
+            return new GuidFileScan(new GuidReferenceIndex(), AssetDatabase.GetAllAssetPaths().Where(CanHoldReferences));
         }
 
-        /// <summary>Reads every file in the project.</summary>
-        internal static GuidReferenceIndex Build()
+        internal static GuidReferenceIndex BuildFromAllFiles()
         {
-            GuidFileScan scan = CreateScan();
-            scan.Finish();
+            GuidFileScan scan = CreateProjectScan();
+            scan.WaitAndUpdateIndex();
             return scan.Index;
         }
 
-        /// <summary>Forgets the removed files, then reads the changed ones.</summary>
-        /// <returns>Whether the index changed.</returns>
-        internal bool Update(IEnumerable<string> changed, IEnumerable<string> removed)
+        /// <summary>
+        ///     Removes the deleted files from the index and reads the changed ones again. Returns whether the index
+        ///     changed.
+        /// </summary>
+        internal bool UpdateFiles(IEnumerable<string> changed, IEnumerable<string> removed)
         {
             bool updated = false;
             foreach (string path in removed)
@@ -164,10 +168,10 @@ namespace EmreeDev.UnityGuidReference.Editor
                 updated |= _files.Remove(path);
             }
 
-            return new GuidFileScan(this, changed).Finish() || updated;
+            return new GuidFileScan(this, changed).WaitAndUpdateIndex() || updated;
         }
 
-        internal bool Set(string path, FileGuids file)
+        internal bool SetFile(string path, FileGuids file)
         {
             if (file == null || file.IsEmpty)
             {
@@ -183,18 +187,20 @@ namespace EmreeDev.UnityGuidReference.Editor
             return true;
         }
 
-        private static bool IsIndexed(string path)
+        private static bool CanHoldReferences(string path)
         {
             return Array.Exists(Extensions, extension => path.EndsWith(extension, StringComparison.OrdinalIgnoreCase));
         }
 
-        /// <summary>The build of this code and the Unity version, which a cache has to match.</summary>
+        /// <summary>
+        ///     A cache can only be used by the same Unity version and the same build of this package that wrote it.
+        /// </summary>
         private static string GetCacheVersion()
         {
             return $"{typeof(GuidReferenceIndex).Module.ModuleVersionId} {Application.unityVersion}";
         }
 
-        internal void Save(string cachePath)
+        internal void SaveCache(string cachePath)
         {
             using var writer = new BinaryWriter(File.Create(cachePath));
             writer.Write(GetCacheVersion());
@@ -207,8 +213,10 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
-        /// <returns>Null if there's no valid cache for these versions.</returns>
-        internal static GuidReferenceIndex Load(string cachePath)
+        /// <summary>
+        ///     Returns the cached index, or null if there is no cache or if it was written by another version.
+        /// </summary>
+        internal static GuidReferenceIndex LoadCache(string cachePath)
         {
             if (!File.Exists(cachePath))
             {
@@ -233,7 +241,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
             catch (Exception)
             {
-                // Damaged, so it's made again.
+                // The cache is damaged, so the index has to be built again.
                 return null;
             }
         }
@@ -251,32 +259,32 @@ namespace EmreeDev.UnityGuidReference.Editor
             return reader.Read(bytes) == bytes.Length ? items : throw new EndOfStreamException();
         }
 
-        /// <summary>Rereads each file that Unity imports.</summary>
         private sealed class ImportHook : AssetPostprocessor
         {
             private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
             {
-                string[] changed = imported.Concat(moved).Where(IsIndexed).Distinct().ToArray();
-                string[] removed = deleted.Concat(movedFrom).Where(IsIndexed).ToArray();
+                string[] changed = imported.Concat(moved).Where(CanHoldReferences).Distinct().ToArray();
+                string[] removed = deleted.Concat(movedFrom).Where(CanHoldReferences).ToArray();
                 if (changed.Length == 0 && removed.Length == 0)
                 {
                     return;
                 }
 
-                if (Scan != null)
+                if (BackgroundScan != null)
                 {
-                    Scan.ReadAgain(changed, removed);
+                    BackgroundScan.QueueChangedFiles(changed, removed);
                 }
                 else if (Existing == null)
                 {
-                    // A cache from another version would miss this change.
+                    // The cache was written by another version and can't be updated with this change. It is deleted, so
+                    // that it isn't used later without the change.
                     File.Delete(CachePath);
                 }
-                else if (_current.Update(changed, removed))
+                else if (_current.UpdateFiles(changed, removed))
                 {
-                    _current.Save(CachePath);
-                    ReferencedObjects.OnReferencesChanged();
-                    SceneBuildDependencies.RequestUpdate();
+                    _current.SaveCache(CachePath);
+                    ReferencedObjects.ClearTargets();
+                    SceneBuildDependencies.RequestDependencyUpdate();
                 }
             }
         }

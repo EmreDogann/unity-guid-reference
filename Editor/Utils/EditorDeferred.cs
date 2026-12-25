@@ -4,7 +4,7 @@ using UnityEditor;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Runs an action once on the next Editor update, however often it's requested before then.
+    ///     Runs an action once on the next Editor update, no matter how often it was requested before then.
     /// </summary>
     internal sealed class EditorDeferred
     {

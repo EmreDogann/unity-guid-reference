@@ -11,15 +11,15 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     <see cref="GuidReference" /> and <see cref="GuidReference{T}" /> at runtime, serialized in a scene and built
-    ///     in code. Every test leaves the lookup empty, because <see cref="GuidRegistryPlayModeTests" /> starts by checking it.
+    ///     Tests references at runtime, both serialized in a scene and created in code. Every test has to leave the
+    ///     lookup empty, because <see cref="GuidRegistryPlayModeTests" /> checks that it is empty at the start.
     /// </summary>
     [PrebuildSetup("EmreeDev.UnityGuidReference.Tests.RuntimeTestScenes")]
     [PostBuildCleanup("EmreeDev.UnityGuidReference.Tests.RuntimeTestScenes")]
     public class GuidReferencePlayModeTests : RuntimeTestFixture
     {
-        private static readonly GUID SpawnGuid = Parse("4ef00000000000000000000000000001");
-        private static readonly GUID OtherGuid = Parse("4ef00000000000000000000000000002");
+        private static readonly GUID SpawnGuid = ParseGuid("4ef00000000000000000000000000001");
+        private static readonly GUID OtherGuid = ParseGuid("4ef00000000000000000000000000002");
 
         [UnityTest]
         public IEnumerator SerializedReferences_ResolveWhileTheirSceneIsLoaded()
@@ -39,7 +39,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(colliderRef.Component == null);
         }
 
-        /// <summary>In a player, by the entries that its build added.</summary>
+        /// <summary>
+        ///     In a player, these references only resolve because the build added the missing registry entries.
+        /// </summary>
         [UnityTest]
         public IEnumerator SerializedReferences_ResolveInASceneSavedWithoutARegistry()
         {
@@ -75,7 +77,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator Getter_ResolvesAgain_OnceTheCachedObjectIsDestroyed()
         {
-            GameObject first = AddRegistryScene("First", SpawnGuid)[0];
+            GameObject first = CreateSceneWithRegistry("First", SpawnGuid)[0];
             var reference = new GuidReference(SpawnGuid);
             Assert.AreSame(first, reference.GameObject);
 
@@ -83,18 +85,18 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield return null;
             Assert.IsTrue(reference.GameObject == null);
 
-            GameObject second = AddRegistryScene("Second", SpawnGuid)[0];
+            GameObject second = CreateSceneWithRegistry("Second", SpawnGuid)[0];
             Assert.AreSame(second, reference.GameObject);
         }
 
         [UnityTest]
         public IEnumerator Getter_DropsTheCachedObject_WhenItsGuidStopsResolving()
         {
-            GameObject target = AddRegistryScene("Scene", SpawnGuid)[0];
+            GameObject target = CreateSceneWithRegistry("Scene", SpawnGuid)[0];
             var reference = new GuidReference(SpawnGuid);
             Assert.AreSame(target, reference.GameObject);
 
-            // The object stays, but nothing lists its GUID any more.
+            // The object still exists, but its GUID is no longer in any registry.
             Object.DestroyImmediate(target.scene.GetRootGameObjects()[0].GetComponent<GuidRegistry>());
             Assert.IsTrue(target, "The object went too.");
             Assert.IsNull(reference.GameObject, "The live object no longer has the GUID.");
@@ -104,7 +106,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator ManyReferences_LeaveNothingInTheLookup()
         {
-            GameObject target = AddRegistryScene("Scene", SpawnGuid)[0];
+            GameObject target = CreateSceneWithRegistry("Scene", SpawnGuid)[0];
             int watched = GuidLookup.WatchedCount;
 
             for (int i = 0; i < 100; i++)
@@ -119,20 +121,20 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator Getter_FollowsItsGuid_ToAnotherObject()
         {
-            GameObject first = AddRegistryScene("First", SpawnGuid)[0];
+            GameObject first = CreateSceneWithRegistry("First", SpawnGuid)[0];
             var reference = new GuidReference(SpawnGuid);
             Assert.AreSame(first, reference.GameObject);
 
-            // Not read in between, so only the version tells the reference.
+            // The reference isn't read in between, so it can only notice the changes from the lookup's version.
             Object.DestroyImmediate(first.scene.GetRootGameObjects()[0].GetComponent<GuidRegistry>());
-            GameObject second = AddRegistryScene("Second", SpawnGuid)[0];
+            GameObject second = CreateSceneWithRegistry("Second", SpawnGuid)[0];
             Assert.AreSame(second, reference.GameObject, "The first object is still alive, but lost the GUID.");
 
-            // A callback already sees the change it's called for.
+            // When the callback runs, the lookup must already have changed.
             GameObject seen = null;
             GuidManager.ResolveGuid(SpawnGuid, () => seen = reference.GameObject);
             Object.DestroyImmediate(second);
-            GameObject third = AddRegistryScene("Third", SpawnGuid)[0];
+            GameObject third = CreateSceneWithRegistry("Third", SpawnGuid)[0];
             Assert.AreSame(third, seen);
             yield break;
         }
@@ -152,7 +154,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator SettingTheGuid_ResolvesTheNewTarget()
         {
-            GameObject[] targets = AddRegistryScene("Scene", SpawnGuid, OtherGuid);
+            GameObject[] targets = CreateSceneWithRegistry("Scene", SpawnGuid, OtherGuid);
             GameObject first = targets[0];
             GameObject second = targets[1];
             var reference = new GuidReference(SpawnGuid);

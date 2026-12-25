@@ -12,20 +12,21 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     <see cref="GuidManager" /> at runtime: objects registered from code, and targets that outlive their scene.
-    ///     Every test leaves the lookup empty, because <see cref="GuidRegistryPlayModeTests" /> starts by checking it.
+    ///     Tests <see cref="GuidManager" /> with objects that are registered from code, and with objects that outlive
+    ///     their scene. Every test has to leave the lookup empty, because <see cref="GuidRegistryPlayModeTests" />
+    ///     checks that it is empty at the start.
     /// </summary>
     [PrebuildSetup("EmreeDev.UnityGuidReference.Tests.RuntimeTestScenes")]
     [PostBuildCleanup("EmreeDev.UnityGuidReference.Tests.RuntimeTestScenes")]
     public class GuidManagerPlayModeTests : RuntimeTestFixture
     {
-        private static readonly GUID KnownGuid = Parse("5a7e0000000000000000000000000003");
-        private static readonly GUID OtherGuid = Parse("5a7e0000000000000000000000000004");
+        private static readonly GUID KnownGuid = ParseGuid("5a7e0000000000000000000000000003");
+        private static readonly GUID OtherGuid = ParseGuid("5a7e0000000000000000000000000004");
 
         [TearDown]
         public void UnregisterKnownGuids()
         {
-            // Clears the runtime index now, rather than at the next scene unload after the targets are destroyed.
+            // The runtime index would otherwise keep the destroyed targets until the next scene unloads.
             foreach (GUID guid in new[] { KnownGuid, OtherGuid, PlainGuid, ColliderGuid })
             {
                 GuidManager.Unregister(guid);
@@ -80,7 +81,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(GuidManager.IsRegistered(PlainGuid));
         }
 
-        /// <summary>Instantiate copies objects, not their GUIDs, whether a registry or code gave them.</summary>
+        /// <summary>
+        ///     Instantiate must not copy the GUID of an object, whether it came from a registry or from code.
+        /// </summary>
         [UnityTest]
         public IEnumerator Instantiate_CopyHasNoGuid_UntilItIsRegistered()
         {
@@ -91,8 +94,8 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             GameObject plainCopy = Object.Instantiate(plain);
             GameObject spawnedCopy = Object.Instantiate(spawned);
-            Track(plainCopy);
-            Track(spawnedCopy);
+            DestroyAfterTest(plainCopy);
+            DestroyAfterTest(spawnedCopy);
 
             Assert.IsNull(GuidLookup.GetGuids(plainCopy));
             Assert.IsNull(GuidLookup.GetGuids(plainCopy.GetComponent<BoxCollider>()));
@@ -190,7 +193,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             yield return LoadTestScene();
             var plain = GuidManager.ResolveGuid<GameObject>(PlainGuid);
-            Track(plain);
+            DestroyAfterTest(plain);
             Object.DontDestroyOnLoad(plain);
             int calls = 0;
             GuidManager.ResolveGuid(PlainGuid, () => calls++);
@@ -218,7 +221,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             yield return LoadTestScene();
             var plain = GuidManager.ResolveGuid<GameObject>(PlainGuid);
-            Track(plain);
+            DestroyAfterTest(plain);
             Object.DontDestroyOnLoad(plain);
             yield return SceneManager.UnloadSceneAsync(TestScene);
 
@@ -232,12 +235,12 @@ namespace EmreeDev.UnityGuidReference.Tests
         {
             yield return LoadTestScene();
             var plain = GuidManager.ResolveGuid<GameObject>(PlainGuid);
-            Track(plain);
+            DestroyAfterTest(plain);
             Object.DontDestroyOnLoad(plain);
             yield return SceneManager.UnloadSceneAsync(TestScene);
 
-            // A DontDestroyOnLoad singleton's scene loading again: the survivor keeps the GUID, the new copy has none,
-            // and nothing is worth a warning.
+            // This is what happens when the scene of a DontDestroyOnLoad singleton is loaded again. The existing object
+            // keeps the GUID, and no warning should be logged for the new copy.
             yield return LoadTestScene();
 
             Assert.AreSame(plain, GuidManager.ResolveGuid(PlainGuid));
@@ -248,9 +251,9 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator SurvivingTarget_DoesntTakeAGuidAnEarlierSceneHoldsForALiveObject()
         {
-            GameObject first = AddRegistryScene("First", KnownGuid)[0];
+            GameObject first = CreateSceneWithRegistry("First", KnownGuid)[0];
             LogAssert.Expect(LogType.Warning, new Regex("already registered by 'First'"));
-            GameObject kept = AddRegistryScene("Departing", KnownGuid)[0];
+            GameObject kept = CreateSceneWithRegistry("Departing", KnownGuid)[0];
             Scene departingScene = kept.scene;
             Object.DontDestroyOnLoad(kept);
 
@@ -263,11 +266,11 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator SurvivingTarget_TakesItsGuidFromADestroyedTargetInAnEarlierScene()
         {
-            GameObject doomed = AddRegistryScene("Earlier", KnownGuid)[0];
+            GameObject doomed = CreateSceneWithRegistry("Earlier", KnownGuid)[0];
             Object.DestroyImmediate(doomed);
 
-            // The live object wins, so there's nothing to warn about.
-            GameObject kept = AddRegistryScene("Departing", KnownGuid)[0];
+            // The GUID resolves to the object that is still alive, so no warning is needed.
+            GameObject kept = CreateSceneWithRegistry("Departing", KnownGuid)[0];
             LogAssert.NoUnexpectedReceived();
             Scene departingScene = kept.scene;
             Object.DontDestroyOnLoad(kept);

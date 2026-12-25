@@ -14,16 +14,22 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Adds the targets that only references know to a build's scenes. Each scene's import result depends on the list of
-    ///     targets that other files reference, so that Unity builds the scene again when that changes.
+    ///     Adds registry entries to the scenes in a build, for objects that are only known from references to them.
+    ///     Each scene depends on the targets that other files reference in it, so that Unity builds the scene again
+    ///     when these change.
     /// </summary>
     [InitializeOnLoad]
     internal static class SceneBuildDependencies
     {
-        /// <summary>What the name of each scene's custom dependency starts with, before the scene's asset GUID.</summary>
+        /// <summary>
+        ///     The name of a scene's custom dependency is this prefix followed by the scene's asset GUID.
+        /// </summary>
         private const string DependencyPrefix = "guidref/";
 
-        /// <summary>The extra file in the import result of a scene that depends on its list.</summary>
+        /// <summary>
+        ///     A scene that is imported with its custom dependency gets an extra file with this extension in its import
+        ///     result.
+        /// </summary>
         private const string Marker = "guidref";
 
         private const string UpToDateKey = "GuidReference.SceneBuildDependencies.IsUpToDate";
@@ -32,11 +38,12 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             if (!IsUpToDate && GuidRegistryUtility.IsEditing && GuidReferenceIndex.Existing != null)
             {
-                UpdateAll();
+                UpdateDependencies();
             }
         });
 
-        // Its imports aren't checked, or a scene that fails to import would be imported on every update.
+        // Scenes that this class imports aren't checked again afterwards. Otherwise, a scene that fails to import would
+        // be imported on every update.
         private static bool _isImporting;
 
         static SceneBuildDependencies()
@@ -49,14 +56,15 @@ namespace EmreeDev.UnityGuidReference.Editor
             EditorSceneManager.sceneClosed += _ => DeferredUpdate.Request();
             EditorApplication.playModeStateChanged += _ => DeferredUpdate.Request();
 
-            // Unity forgets the lists when it closes, and would import their scenes again as it starts.
+            // Unity forgets all custom dependencies when it closes. They are registered again here, because Unity would
+            // otherwise import all of these scenes when it starts.
             if (!IsUpToDate && GuidReferenceIndex.Existing != null)
             {
-                foreach (IGrouping<GUID, CachedTarget> list in GetTargets())
+                foreach (IGrouping<GUID, CachedTarget> sceneTargets in GetTargetsByScene())
                 {
-                    if (GetDeclared(list.Key) == default)
+                    if (GetDependencyHash(sceneTargets.Key) == default)
                     {
-                        Declare(list.Key, GetHash(list));
+                        SetDependencyHash(sceneTargets.Key, ComputeTargetsHash(sceneTargets));
                     }
                 }
             }
@@ -65,8 +73,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     False if a list may have changed, or a scene waits until it closes. Kept over a script reload, as Unity keeps
-        ///     the lists.
+        ///     This is false if the targets of a scene may have changed, or if a scene can only be imported once it
+        ///     closes. It is kept during a script reload, because Unity keeps the custom dependencies as well.
         /// </summary>
         private static bool IsUpToDate
         {
@@ -75,44 +83,48 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Updates the lists on the next Editor update in Edit Mode. Never at once: Unity crashes if a scene is imported
-        ///     while the last open one closes.
+        ///     Updates the dependencies on the next Editor update in Edit Mode. They are never updated immediately,
+        ///     because Unity crashes if a scene is imported while the last open scene closes.
         /// </summary>
-        internal static void RequestUpdate()
+        internal static void RequestDependencyUpdate()
         {
             IsUpToDate = false;
             DeferredUpdate.Request();
         }
 
-        /// <summary>Declares the lists that changed, and imports their scenes again.</summary>
-        /// <param name="evenIfOpen">Otherwise an open scene waits until it closes, because Unity would ask to reload it.</param>
-        internal static void UpdateAll(bool evenIfOpen = false)
+        /// <summary>Updates the dependencies of scenes whose targets changed, and imports these scenes again.</summary>
+        /// <param name="includeOpenScenes">
+        ///     If this is false, open scenes are skipped until they close, because Unity would ask the user to reload
+        ///     them.
+        /// </param>
+        internal static void UpdateDependencies(bool includeOpenScenes = false)
         {
-            ILookup<GUID, CachedTarget> targets = GetTargets();
+            ILookup<GUID, CachedTarget> targets = GetTargetsByScene();
             var changed = new List<string>();
             bool isUpToDate = true;
 
-            // Every scene, because one that nothing references any more has no targets to find it by.
-            foreach (GUID scene in AssetDatabase.FindAssetGUIDs("t:Scene").Union(targets.Select(list => list.Key)))
+            // This checks every scene in the project, because a scene that is no longer referenced has no targets but
+            // still has to be updated.
+            foreach (GUID scene in AssetDatabase.FindAssetGUIDs("t:Scene").Union(targets.Select(sceneTargets => sceneTargets.Key)))
             {
-                Hash128 hash = GetHash(targets[scene]);
-                bool isDeclared = hash == GetDeclared(scene);
-                if (isDeclared && (hash == default || DependsOnList(scene)))
+                Hash128 hash = ComputeTargetsHash(targets[scene]);
+                bool isHashCurrent = hash == GetDependencyHash(scene);
+                if (isHashCurrent && (hash == default || WasImportedWithDependency(scene)))
                 {
                     continue;
                 }
 
                 string path = AssetDatabase.GUIDToAssetPath(scene);
                 bool exists = AssetDatabase.AssetPathExists(path);
-                if (exists && !evenIfOpen && SceneManager.GetSceneByPath(path).isLoaded)
+                if (exists && !includeOpenScenes && SceneManager.GetSceneByPath(path).isLoaded)
                 {
                     isUpToDate = false;
                     continue;
                 }
 
-                if (!isDeclared)
+                if (!isHashCurrent)
                 {
-                    Declare(scene, hash);
+                    SetDependencyHash(scene, hash);
                 }
 
                 if (exists)
@@ -122,10 +134,10 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             IsUpToDate = isUpToDate;
-            Import(changed);
+            ReimportScenes(changed);
         }
 
-        private static void Import(List<string> paths)
+        private static void ReimportScenes(List<string> paths)
         {
             if (paths.Count == 0)
             {
@@ -148,8 +160,11 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
-        /// <summary>The targets that other files reference, by scene. A scene's own references only change with its file.</summary>
-        private static ILookup<GUID, CachedTarget> GetTargets()
+        /// <summary>
+        ///     Returns the targets that other files reference, grouped by scene. References inside the same scene are
+        ///     left out, because they can only change together with the scene file.
+        /// </summary>
+        private static ILookup<GUID, CachedTarget> GetTargetsByScene()
         {
             return GuidReferenceIndex.Current.Files.SelectMany(file =>
             {
@@ -158,65 +173,76 @@ namespace EmreeDev.UnityGuidReference.Editor
             }).ToLookup(target => target.Scene);
         }
 
-        /// <summary>Each target once, in the same order on every machine.</summary>
-        private static CachedTarget[] Sort(IEnumerable<CachedTarget> targets)
+        /// <summary>Returns each target once, in an order that is the same on every machine.</summary>
+        private static CachedTarget[] GetSortedDistinct(IEnumerable<CachedTarget> targets)
         {
             return targets.Distinct().OrderBy(target => target.Guid).ThenBy(target => target.FileId).ThenBy(target => target.Type).ToArray();
         }
 
-        /// <summary>Default for an empty list.</summary>
-        private static Hash128 GetHash(IEnumerable<CachedTarget> targets)
+        /// <summary>Returns default if there are no targets.</summary>
+        private static Hash128 ComputeTargetsHash(IEnumerable<CachedTarget> targets)
         {
-            CachedTarget[] list = Sort(targets);
-            return list.Length == 0 ? default : Hash128.Compute(list);
+            CachedTarget[] sorted = GetSortedDistinct(targets);
+            return sorted.Length == 0 ? default : Hash128.Compute(sorted);
         }
 
-        /// <summary>The hash of the list that Unity knows for the scene, or default if it knows none.</summary>
-        internal static Hash128 GetDeclared(GUID scene)
+        /// <summary>
+        ///     Returns the hash that was last set for the scene's custom dependency, or default if it has none.
+        /// </summary>
+        internal static Hash128 GetDependencyHash(GUID scene)
         {
             return Hash128.Parse(SessionState.GetString(DependencyPrefix + scene, string.Empty));
         }
 
-        /// <summary>Unity can't tell which value it has, but keeps it for as long as <see cref="SessionState" />.</summary>
-        private static void Declare(GUID scene, Hash128 hash)
+        /// <summary>
+        ///     Unity has no method to read the hash of a custom dependency, so it is also stored in
+        ///     <see cref="SessionState" />. Both are kept until the Editor closes.
+        /// </summary>
+        private static void SetDependencyHash(GUID scene, Hash128 hash)
         {
             AssetDatabase.RegisterCustomDependency(DependencyPrefix + scene, hash);
             SessionState.SetString(DependencyPrefix + scene, hash.ToString());
         }
 
-        /// <summary>Whether the scene's current import result depends on its list.</summary>
-        internal static bool DependsOnList(GUID scene)
+        /// <summary>
+        ///     Checks whether the scene had its custom dependency when it was last imported, which can be seen from the
+        ///     extra file in the import result.
+        /// </summary>
+        internal static bool WasImportedWithDependency(GUID scene)
         {
             ImportResultID result = AssetDatabaseExperimental.LookupArtifact(new ArtifactKey(scene));
             return AssetDatabaseExperimental.GetArtifactPaths(result, out string[] paths) &&
                    Array.Exists(paths, path => path.EndsWith("." + Marker, StringComparison.Ordinal));
         }
 
-        /// <summary>Lists the scene's targets in the registry of a build's copy of it, unless that lists them already.</summary>
-        internal static void AddEntries(Scene scene, GuidRegistry registry)
+        /// <summary>
+        ///     Adds entries for the scene's referenced objects that its registry doesn't list yet. This is called for
+        ///     the copy of the scene that goes into a build, so the scene file doesn't change.
+        /// </summary>
+        internal static void AddMissingEntries(Scene scene, GuidRegistry registry)
         {
             GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
             var listed = new GuidIndex();
             if (registry)
             {
-                listed.Build(registry.entries);
+                listed.RebuildFrom(registry.entries);
             }
 
-            CachedTarget[] missing = Sort(GuidReferenceIndex.Current.References
+            CachedTarget[] missing = GetSortedDistinct(GuidReferenceIndex.Current.References
                 .Where(target => target.Scene == sceneGuid && !listed.Contains(target.Guid)));
             if (missing.Length == 0)
             {
                 return;
             }
 
-            Dictionary<ulong, Object> found = ReferencedObjects.Find(scene, missing.Select(target => target.FileId).ToHashSet());
+            Dictionary<ulong, Object> found = ReferencedObjects.FindObjectsByFileId(scene, missing.Select(target => target.FileId).ToHashSet());
             foreach (CachedTarget target in missing)
             {
-                // The first object keeps a GUID that two share.
-                if (found.TryGetValue(target.FileId, out Object obj) && target.HasTypeOf(obj) && !listed.Contains(target.Guid))
+                // If two objects have the same GUID, only the first one gets an entry.
+                if (found.TryGetValue(target.FileId, out Object obj) && target.MatchesTypeOf(obj) && !listed.Contains(target.Guid))
                 {
                     listed.Add(target.Guid, obj);
-                    registry = registry ? registry : GuidRegistryUtility.CreateRegistry(scene);
+                    registry = registry ? registry : GuidRegistryUtility.CreateRegistryWithoutUndo(scene);
                     registry.entries.Add(GuidRegistryUtility.CreateEntry(target.Guid, obj));
                 }
             }
@@ -227,17 +253,17 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
-        internal static void OnBuildStarts()
+        internal static void PrepareForBuild()
         {
-            GuidReferenceIndex.EnsureComplete();
-            UpdateAll(true);
+            GuidReferenceIndex.EnsureBuiltFromFiles();
+            UpdateDependencies(includeOpenScenes: true);
         }
 
         private sealed class ImportHook : AssetPostprocessor
         {
             private void OnPreprocessAsset()
             {
-                if (HasList(assetPath, out GUID scene))
+                if (HasDependency(assetPath, out GUID scene))
                 {
                     context.DependsOnCustomDependency(DependencyPrefix + scene);
                     context.SetOutputArtifactData(Marker, new byte[1]);
@@ -246,14 +272,15 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
             {
-                // Unity can go back to an import result from before the scene had a list, as after a branch switch.
-                if (!_isImporting && imported.Any(path => HasList(path, out GUID scene) && !DependsOnList(scene)))
+                // After a branch switch, for example, Unity can reuse an import result from before the scene had a
+                // custom dependency.
+                if (!_isImporting && imported.Any(path => HasDependency(path, out GUID scene) && !WasImportedWithDependency(scene)))
                 {
-                    RequestUpdate();
+                    RequestDependencyUpdate();
                 }
             }
 
-            private static bool HasList(string path, out GUID scene)
+            private static bool HasDependency(string path, out GUID scene)
             {
                 scene = default;
                 if (!path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
@@ -262,31 +289,37 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
 
                 scene = AssetDatabase.GUIDFromAssetPath(path);
-                return GetDeclared(scene) != default;
+                return GetDependencyHash(scene) != default;
             }
         }
 
-        /// <summary>For player and AssetBundle builds. Last, because other hooks can still save references.</summary>
+        /// <summary>
+        ///     Handles player and AssetBundle builds. It runs after all other build callbacks, because these can still
+        ///     save references.
+        /// </summary>
         private sealed class BuildHook : IPreprocessBuildWithContext
         {
             public int callbackOrder => int.MaxValue;
 
             public void OnPreprocessBuild(BuildCallbackContext context)
             {
-                OnBuildStarts();
+                PrepareForBuild();
             }
         }
 
-        /// <summary>For Addressables, which has no hook for the start of a build, but creates this object then.</summary>
+        /// <summary>
+        ///     Handles Addressables builds. Addressables has no callback for the start of a build, but it creates an
+        ///     instance of this class at that point.
+        /// </summary>
         [BuildCallbackVersion(GuidSceneRepair.SceneProcessor.Version)]
         private sealed class AddressablesBuildHook : IProcessSceneWithReport
         {
             public AddressablesBuildHook()
             {
-                // The other builds and Play Mode create it too.
+                // Unity also creates an instance in Play Mode and for other builds, where this isn't needed.
                 if (GuidRegistryUtility.IsEditing && !BuildPipeline.isBuildingPlayer)
                 {
-                    OnBuildStarts();
+                    PrepareForBuild();
                 }
             }
 

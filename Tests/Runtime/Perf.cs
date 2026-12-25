@@ -10,21 +10,26 @@ using Debug = UnityEngine.Debug;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Times code for the performance tests: the median of several samples, after one warm-up run. Each result is
-    ///     logged with a [Perf] prefix.
+    ///     Measures how long code takes in the performance tests. Each result is the median of several runs after a
+    ///     warm-up run, and is logged with a [Perf] prefix.
     /// </summary>
     public static class Perf
     {
         private const int Samples = 7;
 
-        /// <summary>Times <paramref name="sample" />, which runs the measured operation <paramref name="ops" /> times.</summary>
-        /// <returns>The median time of one operation, in microseconds.</returns>
+        /// <summary>
+        ///     Returns the median time of one operation in microseconds. The <paramref name="sample" /> runs the
+        ///     operation <paramref name="ops" /> times.
+        /// </summary>
         public static double Measure(string name, int ops, Action sample)
         {
             return Measure(name, ops, null, sample);
         }
 
-        /// <summary>Times <paramref name="sample" /> only, running <paramref name="setUp" /> untimed before each run.</summary>
+        /// <summary>
+        ///     Only measures <paramref name="sample" />, and runs <paramref name="setUp" /> before each sample without
+        ///     measuring it.
+        /// </summary>
         public static double Measure(string name, int ops, Action setUp, Action sample)
         {
             setUp?.Invoke();
@@ -43,19 +48,20 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Array.Sort(times);
             double median = times[Samples / 2];
-            Log($"{name}: {Format(median)} per op (min {Format(times[0])}, max {Format(times[^1])}, {ops} op(s) per sample)");
+            Log($"{name}: {FormatTime(median)} per op (min {FormatTime(times[0])}, max {FormatTime(times[^1])}, {ops} op(s) per sample)");
             return median;
         }
 
-        /// <summary>Times one run of <paramref name="action" />, for setups too slow to repeat.</summary>
-        /// <returns>The time, in microseconds.</returns>
-        public static double Once(string name, Action action)
+        /// <summary>
+        ///     Returns the time of a single run in microseconds, for code that is too slow to run several times.
+        /// </summary>
+        public static double MeasureOnce(string name, Action action)
         {
             var watch = Stopwatch.StartNew();
             action();
             watch.Stop();
             double time = watch.Elapsed.TotalMilliseconds * 1000;
-            Log($"{name}: {Format(time)} (one run)");
+            Log($"{name}: {FormatTime(time)} (one run)");
             return time;
         }
 
@@ -65,21 +71,26 @@ namespace EmreeDev.UnityGuidReference.Tests
             TestContext.WriteLine("[Perf] " + line);
         }
 
-        /// <summary>Fails if <paramref name="code" /> allocates, after one warm-up run: a first call can allocate once.</summary>
+        /// <summary>
+        ///     Fails if the code allocates memory. The code runs once before the check, because the first call is
+        ///     allowed to allocate.
+        /// </summary>
         public static void AssertAllocatesNothing(TestDelegate code)
         {
             code();
             Assert.That(code, AllocIs.Not.AllocatingGCMemory());
         }
 
-        /// <summary>A GUID made from a number, so a run of them sorts in order.</summary>
+        /// <summary>
+        ///     Creates a GUID from two numbers, so that GUIDs with increasing numbers are already sorted.
+        /// </summary>
         public static GUID MakeGuid(int seed, int index)
         {
             GUID.TryParse(seed.ToString("x8") + index.ToString("x24"), out GUID guid);
             return guid;
         }
 
-        private static string Format(double microseconds)
+        private static string FormatTime(double microseconds)
         {
             return microseconds >= 1000
                 ? (microseconds / 1000).ToString("0.00", CultureInfo.InvariantCulture) + " ms"

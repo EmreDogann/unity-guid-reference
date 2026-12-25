@@ -9,9 +9,9 @@ using UnityEngine.TestTools;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Stress tests for the runtime hot paths: reading references, resolving, saving by GUID, loading and unloading
-    ///     scenes, and registering spawned objects. Explicit, so the normal runs stay fast. The time limits are generous,
-    ///     to catch a path that turned much slower, not to rank machines; the logged [Perf] lines carry the numbers.
+    ///     Measures code that games run often, such as reading references and loading scenes. The time limits are
+    ///     generous, so they only catch code that has become much slower, and the measured times are logged with a
+    ///     [Perf] prefix.
     /// </summary>
     [Explicit]
     [Category("Performance")]
@@ -23,20 +23,20 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         private static object _sink;
 
-        /// <summary>Scenes whose registries list a GUID for each of their objects, made with <see cref="Perf.MakeGuid" />.</summary>
+        /// <summary>Creates scenes in which every object has a GUID from <see cref="Perf.MakeGuid" />.</summary>
         private GameObject[][] LoadScenes(int scenes, int entries, int firstSeed = 1)
         {
             var targets = new GameObject[scenes][];
             for (int s = 0; s < scenes; s++)
             {
                 int seed = firstSeed + s;
-                targets[s] = AddRegistryScene($"Perf{seed}", Enumerable.Range(0, entries).Select(i => Perf.MakeGuid(seed, i)).ToArray());
+                targets[s] = CreateSceneWithRegistry($"Perf{seed}", Enumerable.Range(0, entries).Select(i => Perf.MakeGuid(seed, i)).ToArray());
             }
 
             return targets;
         }
 
-        /// <summary>Callbacks waiting for each GUID to stop resolving, as scripts that pass <c>onUnregistered</c> leave.</summary>
+        /// <summary>Adds a callback for each GUID, as scripts do when they pass <c>onUnregistered</c>.</summary>
         private static void AddWatchers(int count, int seed, int entries)
         {
             for (int i = 0; i < count; i++)
@@ -73,7 +73,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield break;
         }
 
-        /// <summary>What a reference does after any change in the lookup: one dictionary lookup per loaded scene.</summary>
+        /// <summary>
+        ///     Every reference resolves its GUID again after a change in the lookup, which takes one dictionary lookup
+        ///     for each loaded scene.
+        /// </summary>
         [UnityTest]
         public IEnumerator Resolve_AllocatesNothing_AndDoesntGrowWithEntries()
         {
@@ -129,7 +132,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.Less(bigTime, 10, "Resolving through every loaded scene takes over 10 \u00b5s.");
         }
 
-        /// <summary>Every change in the lookup makes each reference resolve again on its next get.</summary>
+        /// <summary>
+        ///     After every change in the lookup, each reference has to resolve its GUID again when it is read.
+        /// </summary>
         [UnityTest]
         public IEnumerator ReadingReferences_AfterAChange_TakesAResolveEach()
         {
@@ -140,7 +145,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             double time = Perf.Measure("Reading 1000 references after a change", 1000, () =>
             {
-                // Any change counts; this one is cheap.
+                // Any change to the lookup would do here, and this one is fast.
                 GuidManager.Unregister(GuidManager.Register(spawned));
             }, () =>
             {
@@ -154,7 +159,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield break;
         }
 
-        /// <summary>Code may ask for many objects at once.</summary>
+        /// <summary>Games may look up the GUIDs of many objects at once, for example to save them.</summary>
         [UnityTest]
         public IEnumerator TryGetGuid_AllocatesNothing_AndIsFast()
         {
@@ -187,12 +192,12 @@ namespace EmreeDev.UnityGuidReference.Tests
             LoadScenes(SceneCount - 1, EntriesPerScene);
             AddWatchers(WatcherCount, 1, EntriesPerScene);
 
-            // Scenes whose registries wake up one by one, as when a scene finishes loading.
+            // The registries are enabled one at a time, just like when scenes finish loading.
             var roots = new Queue<GameObject>();
             for (int s = 0; s < 8; s++)
             {
                 int seed = 100 + s;
-                GameObject[] targets = AddRegistryScene($"Loading{seed}",
+                GameObject[] targets = CreateSceneWithRegistry($"Loading{seed}",
                     Enumerable.Range(0, EntriesPerScene).Select(i => Perf.MakeGuid(seed, i)).ToArray());
                 GameObject root = targets[0].scene.GetRootGameObjects().First(go => go.TryGetComponent(out GuidRegistry _));
                 root.SetActive(false);
@@ -215,7 +220,10 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield break;
         }
 
-        /// <summary>A registration can only change what its own GUID resolves to, so its cost mustn't grow with the watchers.</summary>
+        /// <summary>
+        ///     Registering an object only affects its own GUID, so it must not take longer when there are callbacks for
+        ///     many other GUIDs.
+        /// </summary>
         [UnityTest]
         public IEnumerator Register_CostsTheSamePerObject_WithManyWatchers()
         {
@@ -223,7 +231,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GameObject[] spawned = Enumerable.Range(0, 2000).Select(i => CreateRuntimeObject("Spawned" + i)).ToArray();
             var guids = new GUID[spawned.Length];
 
-            double alone = Perf.Once("Registering 1000 spawned objects, no watchers", () =>
+            double alone = Perf.MeasureOnce("Registering 1000 spawned objects, no watchers", () =>
             {
                 for (int i = 0; i < 1000; i++)
                 {
@@ -231,14 +239,14 @@ namespace EmreeDev.UnityGuidReference.Tests
                 }
             });
             AddWatchers(WatcherCount, 1, EntriesPerScene);
-            double watched = Perf.Once($"Registering 1000 spawned objects, {WatcherCount} watchers", () =>
+            double watched = Perf.MeasureOnce($"Registering 1000 spawned objects, {WatcherCount} watchers", () =>
             {
                 for (int i = 1000; i < 2000; i++)
                 {
                     guids[i] = GuidManager.Register(spawned[i]);
                 }
             });
-            double unregister = Perf.Once($"Unregistering 2000 spawned objects, {WatcherCount} watchers", () =>
+            double unregister = Perf.MeasureOnce($"Unregistering 2000 spawned objects, {WatcherCount} watchers", () =>
             {
                 foreach (GUID guid in guids)
                 {

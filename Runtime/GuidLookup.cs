@@ -11,53 +11,65 @@ namespace EmreeDev.UnityGuidReference
     /// </summary>
     internal static class GuidLookup
     {
-        /// <summary>The loaded scene registries: at runtime in the order they were added, in Edit Mode in scene order.</summary>
+        /// <summary>
+        ///     At runtime, the registries are in the order in which they were added, and in Edit Mode they are in the
+        ///     order of the open scenes. If several registries list a GUID, the first one with a live object resolves
+        ///     it.
+        /// </summary>
         private static readonly List<GuidRegistry> RegistryList = new List<GuidRegistry>();
 
         /// <summary>
-        ///     At runtime, the GUIDs registered from code, and the targets that were alive in another scene when their
-        ///     own scene's registry went.
+        ///     This index has the GUIDs that were registered from code. It also has the GUIDs of objects that were
+        ///     moved to another scene and are still alive after their own scene was unloaded.
         /// </summary>
         private static readonly GuidIndex RuntimeIndex = new GuidIndex();
 
-        /// <summary>The indexes in the order they resolve: the runtime index, then each registry's.</summary>
+        /// <summary>
+        ///     The indexes are searched in this order, which starts with the runtime index and continues with the index
+        ///     of each registry.
+        /// </summary>
         private static readonly List<GuidIndex> Indexes = new List<GuidIndex> { RuntimeIndex };
 
 #if UNITY_EDITOR
         /// <summary>
-        ///     The live object for a GUID that no index resolves, or null. The text is the reference's stored target, or
-        ///     null.
+        ///     Finds the live object for a GUID that isn't in any index, or returns null. The string is the target text
+        ///     that the reference stores, or null if it isn't known.
         /// </summary>
-        internal static Func<GUID, string, Object> EditorResolve;
+        internal static Func<GUID, string, Object> EditorResolveReferencedGuid;
 
-        /// <summary>Adds the GUIDs that references give a GUID target.</summary>
-        internal static Action<Object, List<GUID>> EditorGetGuids;
-
-        /// <summary>Whether a scene has objects that <see cref="EditorResolve" /> hasn't seen yet.</summary>
-        internal static Func<bool> EditorHasNewScene;
-#endif
-
-        // Reused by GetReferencedGuids.
-        private static readonly List<GUID> ReferencedGuids = new List<GUID>();
-
-        /// <summary>The callbacks waiting for a GUID to stop resolving to its target. Each fires once.</summary>
-        private static readonly Dictionary<GUID, UnregisterWatcher> UnregisteredCallbacks = new Dictionary<GUID, UnregisterWatcher>();
-
-        /// <summary>Raised after anything that can change what a GUID resolves to.</summary>
-        internal static event Action Changed;
-
-        /// <summary>Increases with every change to what a GUID may resolve to, except a destroy. Never 0.</summary>
-        internal static int Version { get; private set; } = 1;
-
-        /// <summary>The number of GUIDs with <c>onUnregistered</c> callbacks, for tests.</summary>
-        internal static int WatchedCount => UnregisteredCallbacks.Count;
-
-        /// <summary>The loaded scene registries. The first one that lists a GUID for a live object resolves it.</summary>
-        internal static IReadOnlyList<GuidRegistry> Registries => RegistryList;
+        /// <summary>Adds the GUIDs that saved references use for an object, even if no registry lists them.</summary>
+        internal static Action<Object, List<GUID>> EditorCollectReferencedGuids;
 
         /// <summary>
-        ///     The number of distinct GUIDs in the lookup, for tests and diagnostics.
+        ///     Checks whether there is a scene that <see cref="EditorResolveReferencedGuid" /> hasn't searched yet.
         /// </summary>
+        internal static Func<bool> EditorHasUntrackedScene;
+#endif
+
+        // This list is reused to avoid allocating a new one for every lookup.
+        private static readonly List<GUID> ReferencedGuids = new List<GUID>();
+
+        /// <summary>
+        ///     Each callback is called once, when its GUID stops resolving to the object that it resolved to when the
+        ///     callback was added.
+        /// </summary>
+        private static readonly Dictionary<GUID, UnregisterWatcher> UnregisteredCallbacks = new Dictionary<GUID, UnregisterWatcher>();
+
+        /// <summary>This is raised after every change that can affect what a GUID resolves to.</summary>
+        internal static event Action Changed;
+
+        /// <summary>
+        ///     The version increases with every change that can affect what a GUID resolves to, except when an object
+        ///     is destroyed. It is never 0, so references can use 0 if they haven't looked up their target yet.
+        /// </summary>
+        internal static int Version { get; private set; } = 1;
+
+        /// <summary>Gets the number of GUIDs that have callbacks, which is only used by tests.</summary>
+        internal static int WatchedCount => UnregisteredCallbacks.Count;
+
+        internal static IReadOnlyList<GuidRegistry> Registries => RegistryList;
+
+        /// <summary>Gets the number of distinct GUIDs in the lookup, which is only used by tests.</summary>
         internal static int Count
         {
             get
@@ -73,14 +85,15 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Clears the lookup before any scene loads.
+        ///     Clears the lookup before any scene loads, because static fields keep their values when domain reload is
+        ///     disabled.
         /// </summary>
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
         internal static void Reset()
         {
             RegistryList.Clear();
             RuntimeIndex.Clear();
-            UpdateIndexes();
+            RebuildIndexList();
             UnregisteredCallbacks.Clear();
             Version++;
 
@@ -88,35 +101,34 @@ namespace EmreeDev.UnityGuidReference
             SceneManager.sceneUnloaded += RemoveDestroyedRuntimeTargets;
         }
 
-        /// <summary>
-        ///     Adds a scene registry, or refreshes one already added.
-        /// </summary>
+        /// <summary>Adds a registry to the lookup, or only rebuilds its index if it was already added.</summary>
         internal static void AddRegistry(GuidRegistry registry)
         {
             if (!RegistryList.Contains(registry))
             {
                 RegistryList.Add(registry);
 
-                // Unity enables them in any order after a script reload, which must not change which scene wins a shared GUID.
+                // After a script reload, Unity enables the registries in any order. Sorting them makes sure that a GUID
+                // that several scenes share still resolves to the same scene as before.
                 if (!Application.isPlaying)
                 {
-                    RegistryList.Sort((a, b) => GetSceneIndex(a).CompareTo(GetSceneIndex(b)));
+                    RegistryList.Sort((a, b) => GetSceneOrder(a).CompareTo(GetSceneOrder(b)));
                 }
 
-                UpdateIndexes();
+                RebuildIndexList();
             }
 
-            int invalid = registry.Index.Build(registry.entries);
+            int invalid = registry.Index.RebuildFrom(registry.entries);
             if (Application.isPlaying)
             {
-                WarnShared(registry);
-                WarnInvalid(registry, invalid);
+                WarnAboutSharedGuids(registry);
+                WarnAboutInvalidEntries(registry, invalid);
             }
 
-            NotifyChanged();
+            NotifyTargetsChanged();
         }
 
-        private static void UpdateIndexes()
+        private static void RebuildIndexList()
         {
             Indexes.RemoveRange(1, Indexes.Count - 1);
             foreach (GuidRegistry registry in RegistryList)
@@ -125,7 +137,7 @@ namespace EmreeDev.UnityGuidReference
             }
         }
 
-        private static int GetSceneIndex(GuidRegistry registry)
+        private static int GetSceneOrder(GuidRegistry registry)
         {
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
@@ -139,9 +151,10 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     The registry's GUIDs that resolve to another object, with the objects the registry lists for them.
+        ///     Returns the registry's GUIDs that resolve to another object than the one that the registry lists,
+        ///     together with the listed object.
         /// </summary>
-        internal static List<(GUID Guid, Object Target)> GetDuplicates(GuidRegistry registry)
+        internal static List<(GUID Guid, Object Target)> GetGuidsResolvingElsewhere(GuidRegistry registry)
         {
             var duplicates = new List<(GUID, Object)>();
             foreach (KeyValuePair<GUID, Object> pair in registry.Index)
@@ -156,16 +169,17 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Warns about the GUIDs a new registry shares with a loaded scene, as when a scene is loaded twice. None for
-        ///     the runtime index: a survivor's scene loading again is the usual DontDestroyOnLoad pattern.
+        ///     Warns if a new registry has GUIDs that already belong to another loaded scene, for example because a
+        ///     scene was loaded twice. GUIDs in the runtime index are ignored, because it is normal that the scene of a
+        ///     DontDestroyOnLoad object is loaded again.
         /// </summary>
-        internal static void WarnShared(GuidRegistry registry)
+        internal static void WarnAboutSharedGuids(GuidRegistry registry)
         {
             int shared = 0;
             Object holder = null;
-            foreach ((GUID guid, _) in GetDuplicates(registry))
+            foreach ((GUID guid, _) in GetGuidsResolvingElsewhere(registry))
             {
-                if (!RuntimeIndex.TryResolve(guid, out Object kept) || !kept)
+                if (!RuntimeIndex.TryGetTarget(guid, out Object kept) || !kept)
                 {
                     shared++;
                     if (!holder)
@@ -186,9 +200,6 @@ namespace EmreeDev.UnityGuidReference
             }
         }
 
-        /// <summary>
-        ///     Removes a scene registry.
-        /// </summary>
         internal static void RemoveRegistry(GuidRegistry registry)
         {
             int position = RegistryList.IndexOf(registry);
@@ -197,7 +208,8 @@ namespace EmreeDev.UnityGuidReference
                 return;
             }
 
-            // At runtime, targets in the registry that are alive in another scene keep their GUIDs.
+            // Objects that were moved to another scene, for example with DontDestroyOnLoad, keep their GUIDs when their
+            // original scene is unloaded.
             if (Application.isPlaying)
             {
                 Scene scene = registry.gameObject.scene;
@@ -207,22 +219,22 @@ namespace EmreeDev.UnityGuidReference
                     if (SceneObjects.TryGetScene(target, out Scene targetScene) && targetScene != scene &&
                         ResolvesTo(pair.Key, target))
                     {
-                        RuntimeIndex.Set(pair.Key, target);
+                        RuntimeIndex.AddOrReplace(pair.Key, target);
                     }
                 }
             }
 
             RegistryList.RemoveAt(position);
-            UpdateIndexes();
+            RebuildIndexList();
             registry.Index.Clear();
-            NotifyChanged();
+            NotifyTargetsChanged();
         }
 
         /// <summary>
-        ///     Rebuilds several added registries' indexes, then notifies once, so a GUID moving between them never stops
-        ///     resolving. Edit Mode only.
+        ///     Rebuilds the indexes of several registries in Edit Mode. The change is only announced after all of them
+        ///     are rebuilt, so that a GUID that moves from one registry to another never seems to be unregistered.
         /// </summary>
-        internal static void Refresh(IReadOnlyList<GuidRegistry> registries)
+        internal static void RefreshRegistries(IReadOnlyList<GuidRegistry> registries)
         {
             if (Application.isPlaying)
             {
@@ -233,65 +245,57 @@ namespace EmreeDev.UnityGuidReference
             {
                 if (RegistryList.Contains(registry))
                 {
-                    registry.Index.Build(registry.entries);
+                    registry.Index.RebuildFrom(registry.entries);
                 }
             }
 
-            NotifyChanged();
+            NotifyTargetsChanged();
         }
 
-        /// <summary>
-        ///     Registers a <paramref name="target" /> for <paramref name="guid" /> in the runtime index.
-        /// </summary>
-        /// <returns>False if <paramref name="guid" /> already resolves to a different live object.</returns>
-        internal static bool TryRegister(GUID guid, Object target)
+        internal static bool TryRegisterRuntimeGuid(GUID guid, Object target)
         {
-            if (TryFind(guid, out Object existing) && existing)
+            if (TryResolveRegistered(guid, out Object existing) && existing)
             {
                 return existing == target;
             }
 
-            RuntimeIndex.Set(guid, target);
-            RaiseChanged();
-            Notify(guid);
+            RuntimeIndex.AddOrReplace(guid, target);
+            InvalidateReferences();
+            InvokeCallbacksIfUnregistered(guid);
             return true;
         }
 
-        /// <summary>
-        ///     A new random GUID that resolves to nothing.
-        /// </summary>
-        internal static GUID NewGuid()
+        internal static GUID GenerateUnusedGuid()
         {
             GUID guid;
             do
             {
                 guid = GUID.Generate();
-            } while (guid == default || TryFind(guid, out _));
+            } while (guid == default || TryResolveRegistered(guid, out _));
 
             return guid;
         }
 
-        /// <summary>
-        ///     Removes <paramref name="guid" /> from the runtime index.
-        /// </summary>
-        internal static bool Unregister(GUID guid)
+        internal static bool UnregisterRuntimeGuid(GUID guid)
         {
             if (!RuntimeIndex.Remove(guid))
             {
                 return false;
             }
 
-            RaiseChanged();
-            Notify(guid);
+            InvalidateReferences();
+            InvokeCallbacksIfUnregistered(guid);
             return true;
         }
 
         /// <summary>
-        ///     The object for a GUID if it is a <paramref name="type" />, otherwise null. If there is one,
-        ///     <paramref name="onUnregistered" /> is called once the GUID stops resolving to it.
+        ///     Returns the object for a GUID, or null if there is none or if it isn't a <paramref name="type" />. If
+        ///     there is one, <paramref name="onUnregistered" /> is called once when the GUID stops resolving to it.
         /// </summary>
-        /// <param name="cachedTarget">The target that a reference stores, which helps the Editor find it.</param>
-        internal static Object Resolve(GUID guid, Type type, Action onUnregistered = null, string cachedTarget = null)
+        /// <param name="cachedTarget">
+        ///     The target text that a reference stores, which helps the Editor to find the object.
+        /// </param>
+        internal static Object ResolveAs(GUID guid, Type type, Action onUnregistered = null, string cachedTarget = null)
         {
             if (type == null)
             {
@@ -303,7 +307,7 @@ namespace EmreeDev.UnityGuidReference
                 return null;
             }
 
-            Object result = SceneObjects.As(target, type);
+            Object result = SceneObjects.CastTarget(target, type);
             if (result is not null && onUnregistered != null)
             {
                 AddUnregisteredCallback(guid, target, onUnregistered);
@@ -313,14 +317,15 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Finds the first object listed for a GUID, or else a destroyed one.
+        ///     Finds the object for a GUID, or a destroyed object if none of the listed ones is alive. In the Editor,
+        ///     this also finds objects that are only known from references.
         /// </summary>
         internal static bool TryResolve(GUID guid, out Object target, string cachedTarget = null)
         {
-            bool found = TryFind(guid, out target);
+            bool found = TryResolveRegistered(guid, out target);
 #if UNITY_EDITOR
-            // While playing, a destroyed target can't come back.
-            if (!target && !(found && Application.isPlaying) && EditorResolve?.Invoke(guid, cachedTarget) is { } referenced)
+            // While playing, a destroyed object can't come back, so there is no need to search for it again.
+            if (!target && !(found && Application.isPlaying) && EditorResolveReferencedGuid?.Invoke(guid, cachedTarget) is { } referenced)
             {
                 target = referenced;
                 return true;
@@ -329,24 +334,30 @@ namespace EmreeDev.UnityGuidReference
             return found;
         }
 
-        /// <summary>Whether an unresolved reference is worth another try, because the Editor has a new scene.</summary>
-        internal static bool HasNewScene()
+        /// <summary>
+        ///     Checks whether the Editor has a scene that wasn't searched yet, so that an unresolved reference should
+        ///     be looked up again.
+        /// </summary>
+        internal static bool HasUntrackedScene()
         {
 #if UNITY_EDITOR
-            return EditorHasNewScene != null && EditorHasNewScene();
+            return EditorHasUntrackedScene != null && EditorHasUntrackedScene();
 #else
             return false;
 #endif
         }
 
-        /// <summary>Like <see cref="TryResolve" />, without the targets that only references know in the Editor.</summary>
-        internal static bool TryFind(GUID guid, out Object target)
+        /// <summary>
+        ///     Resolves a GUID like <see cref="TryResolve" />, but ignores objects that are only known from references
+        ///     in the Editor.
+        /// </summary>
+        internal static bool TryResolveRegistered(GUID guid, out Object target)
         {
             bool found = false;
             target = null;
             foreach (GuidIndex index in Indexes)
             {
-                if (!index.TryResolve(guid, out Object listed))
+                if (!index.TryGetTarget(guid, out Object listed))
                 {
                     continue;
                 }
@@ -357,7 +368,7 @@ namespace EmreeDev.UnityGuidReference
                     return true;
                 }
 
-                // Found a destroyed target.
+                // The listed object was destroyed, but another index may still have a live one.
                 if (!found)
                 {
                     found = true;
@@ -369,20 +380,18 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Whether <paramref name="guid" /> resolves to <paramref name="target" />. Compared with ==, because an
-        ///     object that Undo restored can have two C# instances.
+        ///     Checks whether <paramref name="guid" /> resolves to <paramref name="target" />. They are compared with
+        ///     ==, because an object that was restored by an undo can have two C# instances.
         /// </summary>
         internal static bool ResolvesTo(GUID guid, Object target)
         {
-            return TryFind(guid, out Object resolved) && resolved == target;
+            return TryResolveRegistered(guid, out Object resolved) && resolved == target;
         }
 
-        /// <summary>
-        ///     The GUIDs that resolve to <paramref name="obj" />, or null. A Transform stands for its GameObject.
-        /// </summary>
+        /// <summary>Returns the GUIDs that resolve to <paramref name="obj" />, or null if there are none.</summary>
         internal static List<GUID> GetGuids(Object obj)
         {
-            if (!SceneObjects.GetGuidTarget(obj, out Object target, out _))
+            if (!SceneObjects.TryGetGuidTarget(obj, out Object target, out _))
             {
                 return null;
             }
@@ -391,7 +400,7 @@ namespace EmreeDev.UnityGuidReference
             List<GUID> found = null;
             foreach (GuidIndex index in Indexes)
             {
-                if (index.GetGuids(id) is not { } listed)
+                if (index.GetGuidsForEntity(id) is not { } listed)
                 {
                     continue;
                 }
@@ -409,56 +418,53 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     The GUIDs that only references give <paramref name="target" />, in a list that the next call reuses. Always
-        ///     empty in a player.
+        ///     Returns the GUIDs that references use for <paramref name="target" />, which is always empty in a player.
+        ///     The next call reuses the same list.
         /// </summary>
         private static List<GUID> GetReferencedGuids(Object target)
         {
             ReferencedGuids.Clear();
 #if UNITY_EDITOR
-            EditorGetGuids?.Invoke(target, ReferencedGuids);
+            EditorCollectReferencedGuids?.Invoke(target, ReferencedGuids);
 #endif
             return ReferencedGuids;
         }
 
-        /// <summary>
-        ///     Whether any index has a GUID that resolves to <paramref name="obj" />.
-        /// </summary>
-        internal static bool HasGuid(Object obj)
+        internal static bool HasRegisteredGuid(Object obj)
         {
-            return TryFindMainGuid(obj, out _);
+            return TryGetRegisteredMainGuid(obj, out _);
         }
 
         /// <summary>
-        ///     The main GUID of <paramref name="obj" />, the one new references use: the lowest that resolves to it,
-        ///     compared as hex text.
+        ///     Finds the main GUID of an object, which is the one that new references use. If several GUIDs resolve to
+        ///     the object, it is the lowest one when they are compared as text.
         /// </summary>
         internal static bool TryGetMainGuid(Object obj, out GUID main)
         {
-            if (!TryFindMainGuid(obj, out main) && SceneObjects.GetGuidTarget(obj, out Object target, out _))
+            if (!TryGetRegisteredMainGuid(obj, out main) && SceneObjects.TryGetGuidTarget(obj, out Object target, out _))
             {
                 foreach (GUID guid in GetReferencedGuids(target))
                 {
-                    KeepLowest(ref main, guid);
+                    KeepLowestGuid(ref main, guid);
                 }
             }
 
             return main != default;
         }
 
-        private static bool TryFindMainGuid(Object obj, out GUID main)
+        private static bool TryGetRegisteredMainGuid(Object obj, out GUID main)
         {
             main = default;
-            if (!SceneObjects.GetGuidTarget(obj, out Object target, out _))
+            if (!SceneObjects.TryGetGuidTarget(obj, out Object target, out _))
             {
                 return false;
             }
 
-            // Without allocating, since code may ask for many objects at once.
+            // This doesn't use GetGuids, because that allocates a list and games may look up many objects at once.
             EntityId id = target.GetEntityId();
             foreach (GuidIndex index in Indexes)
             {
-                if (index.GetGuids(id) is not { } listed)
+                if (index.GetGuidsForEntity(id) is not { } listed)
                 {
                     continue;
                 }
@@ -467,7 +473,7 @@ namespace EmreeDev.UnityGuidReference
                 {
                     if (ResolvesTo(guid, target))
                     {
-                        KeepLowest(ref main, guid);
+                        KeepLowestGuid(ref main, guid);
                     }
                 }
             }
@@ -475,22 +481,21 @@ namespace EmreeDev.UnityGuidReference
             return main != default;
         }
 
-        private static void KeepLowest(ref GUID lowest, GUID guid)
+        private static void KeepLowestGuid(ref GUID lowest, GUID guid)
         {
-            // Compared as text only when the object has several GUIDs, which is rare.
+            // Converting a GUID to text allocates memory, but this is only needed for the few objects that have several
+            // GUIDs.
             if (lowest == default || string.CompareOrdinal(guid.ToString(), lowest.ToString()) < 0)
             {
                 lowest = guid;
             }
         }
 
-        /// <summary>
-        ///     Calls <paramref name="callback" /> once <paramref name="guid" /> stops resolving to <paramref name="target" />.
-        /// </summary>
         private static void AddUnregisteredCallback(GUID guid, Object target, Action callback)
         {
-            // An older watcher can hold a target that was destroyed since, which sends no event.
-            Notify(guid);
+            // Destroying an object sends no event, so an older watcher may still be waiting for an object that is
+            // already gone. Its callbacks have to be called before a new one is added.
+            InvokeCallbacksIfUnregistered(guid);
             if (!UnregisteredCallbacks.TryGetValue(guid, out UnregisterWatcher watcher))
             {
                 watcher = new UnregisterWatcher(target);
@@ -510,66 +515,66 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     Forgets the runtime index's targets that were destroyed since, as a scene unloads.
+        ///     Removes the GUIDs of destroyed objects from the runtime index. This happens when a scene unloads,
+        ///     because Unity sends no event when a single object is destroyed.
         /// </summary>
         private static void RemoveDestroyedRuntimeTargets(Scene unloaded)
         {
-            if (RuntimeIndex.RemoveDestroyed() > 0)
+            if (RuntimeIndex.RemoveDestroyedTargets() > 0)
             {
-                NotifyChanged();
+                NotifyTargetsChanged();
             }
         }
 
-        /// <summary>
-        ///     Warns if the registry has entries with no valid GUID.
-        /// </summary>
-        private static void WarnInvalid(GuidRegistry registry, int invalid)
+        private static void WarnAboutInvalidEntries(GuidRegistry registry, int invalidCount)
         {
-            if (invalid > 0)
+            if (invalidCount > 0)
             {
                 Debug.LogWarning(
-                    $"[GuidRegistry] {invalid} entries in scene '{registry.gameObject.scene.name}' hold no valid GUID and were skipped.",
+                    $"[GuidRegistry] {invalidCount} entries in scene '{registry.gameObject.scene.name}' hold no valid GUID and were skipped.",
                     registry);
             }
         }
 
-        /// <summary>Makes every reference look again.</summary>
-        internal static void RaiseChanged()
+        /// <summary>Makes every reference look up its target again when it is read the next time.</summary>
+        internal static void InvalidateReferences()
         {
             Version++;
             Changed?.Invoke();
         }
 
         /// <summary>
-        ///     Triggers the callbacks of every watched GUID that no longer resolves to its object.
+        ///     Makes every reference look up its target again, and calls the callbacks of GUIDs that no longer resolve
+        ///     to their object.
         /// </summary>
-        internal static void NotifyChanged()
+        internal static void NotifyTargetsChanged()
         {
-            RaiseChanged();
+            InvalidateReferences();
             if (UnregisteredCallbacks.Count == 0)
             {
                 return;
             }
 
-            // A copy of the keys, because callbacks can add and remove watchers.
+            // The keys are copied, because callbacks can add and remove watchers.
             foreach (GUID guid in new List<GUID>(UnregisteredCallbacks.Keys))
             {
-                Notify(guid);
+                InvokeCallbacksIfUnregistered(guid);
             }
         }
 
-        private static void Notify(GUID guid)
+        private static void InvokeCallbacksIfUnregistered(GUID guid)
         {
-            // Checked here, since an earlier callback can change the lookup. In the Editor, resolving can notify too.
+            // An earlier callback may have changed the lookup, so the GUID is resolved again here. In the Editor,
+            // resolving can call this method for the same GUID, so the watcher may already be gone afterwards.
             if (UnregisteredCallbacks.TryGetValue(guid, out UnregisterWatcher watcher) &&
                 !(TryResolve(guid, out Object resolved) && ReferenceEquals(resolved, watcher.Target)) &&
                 UnregisteredCallbacks.Remove(guid))
             {
-                Invoke(watcher.Callbacks);
+                InvokeSafely(watcher.Callbacks);
             }
         }
 
-        private static void Invoke(HashSet<Action> callbacks)
+        private static void InvokeSafely(HashSet<Action> callbacks)
         {
             foreach (Action callback in callbacks)
             {
@@ -585,8 +590,8 @@ namespace EmreeDev.UnityGuidReference
         }
 
         /// <summary>
-        ///     The object a GUID resolved to when its first callback was added, and the callbacks to trigger once it
-        ///     no longer does.
+        ///     Stores the object that a GUID resolved to when its first callback was added, and the callbacks to call
+        ///     when it no longer does.
         /// </summary>
         private sealed class UnregisterWatcher
         {

@@ -10,21 +10,22 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Base class for PlayMode tests. After each test it unloads every scene the test loaded or created, and
-    ///     destroys every object it made or handed to <see cref="Track" />.
+    ///     This is the base class for Play Mode tests. After each test, it unloads the scenes that the test loaded, and
+    ///     destroys the objects that it created or passed to <see cref="DestroyAfterTest" />.
     /// </summary>
     public abstract class RuntimeTestFixture
     {
         private readonly List<Object> _created = new List<Object>();
         private readonly List<Scene> _scenes = new List<Scene>();
 
-        /// <summary>The scene that the last <see cref="LoadTestScene" /> loaded.</summary>
+        /// <summary>Gets the scene that was last loaded with <see cref="LoadTestScene" />.</summary>
         protected Scene TestScene { get; private set; }
 
         [UnityTearDown]
         public IEnumerator TearDownScenes()
         {
-            // Destroyed first, so the scenes unloading after them also clear the lookup of objects that outlived theirs.
+            // The objects are destroyed first, because the lookup only removes the GUIDs of destroyed objects when a
+            // scene unloads.
             foreach (Object created in _created)
             {
                 if (created)
@@ -46,7 +47,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             _scenes.Clear();
         }
 
-        /// <summary>Loads another copy of a runtime test scene, additively.</summary>
+        /// <summary>Loads a test scene additively, even if a copy of it is already loaded.</summary>
         protected IEnumerator LoadTestScene(string name = RuntimeTestData.SceneName)
         {
             yield return SceneManager.LoadSceneAsync(name, LoadSceneMode.Additive);
@@ -68,10 +69,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             return go;
         }
 
-        /// <summary>
-        ///     A runtime scene whose registry lists each of <paramref name="guids" /> for a new object. Returns the objects.
-        /// </summary>
-        protected GameObject[] AddRegistryScene(string name, params GUID[] guids)
+        /// <summary>Creates a scene at runtime with a new object for each GUID, and returns the objects.</summary>
+        protected GameObject[] CreateSceneWithRegistry(string name, params GUID[] guids)
         {
             Scene scene = CreateRuntimeScene(name);
             GameObject root = CreateRuntimeObject(GuidRegistry.ObjectName);
@@ -90,8 +89,11 @@ namespace EmreeDev.UnityGuidReference.Tests
             return targets;
         }
 
-        /// <summary>Destroys <paramref name="obj" /> after the test, such as a scene object moved to DontDestroyOnLoad.</summary>
-        protected void Track(Object obj)
+        /// <summary>
+        ///     Destroys the object after the test. This is needed for objects that are no longer in a test scene, for
+        ///     example in DontDestroyOnLoad.
+        /// </summary>
+        protected void DestroyAfterTest(Object obj)
         {
             _created.Add(obj);
         }

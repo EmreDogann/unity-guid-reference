@@ -10,9 +10,9 @@ using Object = UnityEngine.Object;
 namespace EmreeDev.UnityGuidReference.Tests
 {
     /// <summary>
-    ///     Loads the runtime test scene and resolves its registry through the shared lookup. Runs in Play Mode in
-    ///     the Editor, with domain reload on or off, and in players. Every test has an order, because
-    ///     <see cref="Registry_TargetMovedToDontDestroyOnLoad_StaysRegistered" /> must run last.
+    ///     Tests that the registry of a loaded scene resolves, both in the Editor's Play Mode and in players. Every
+    ///     test has an order, because <see cref="Registry_TargetMovedToDontDestroyOnLoad_StaysRegistered" /> must run
+    ///     last.
     /// </summary>
     [PrebuildSetup("EmreeDev.UnityGuidReference.Tests.RuntimeTestScenes")]
     [PostBuildCleanup("EmreeDev.UnityGuidReference.Tests.RuntimeTestScenes")]
@@ -24,8 +24,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             return target;
         }
 
-        // With domain reload off, a lookup that isn't reset at SubsystemRegistration still holds the targets the
-        // last test of the previous Play Mode session left registered.
+        // When domain reload is disabled, static fields keep their values between Play Mode sessions. The last test of
+        // the previous session left GUIDs in the lookup, so this fails if the lookup isn't reset.
         [UnityTest]
         [Order(0)]
         public IEnumerator Lookup_IsEmptyBeforeAnySceneLoads()
@@ -103,12 +103,13 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(first, ((GameObject)Resolve(PlainGuid)).scene);
             Assert.IsNull(GuidLookup.GetGuids(FindRoot(second, PlainName)), "The second copy's object has a GUID.");
 
-            // Once the first copy is gone, the second one's objects have the GUIDs.
+            // After the first copy is unloaded, the GUIDs resolve to the objects of the second copy.
             yield return SceneManager.UnloadSceneAsync(first);
             Assert.AreEqual(second, ((GameObject)Resolve(PlainGuid)).scene);
         }
 
-        // Last on purpose: it leaves two stale entries behind, which the next Play Mode session must not see.
+        // This test runs last because it leaves two outdated entries behind, which must be gone in the next Play Mode
+        // session.
         [UnityTest]
         [Order(100)]
         public IEnumerator Registry_TargetMovedToDontDestroyOnLoad_StaysRegistered()
@@ -123,7 +124,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(plain.GetComponent<BoxCollider>(), Resolve(ColliderGuid));
             Assert.AreEqual(2, GuidLookup.Count);
 
-            // A destroyed target sends no event: its entry resolves to a destroyed object until a scene unloads.
+            // Destroying an object sends no event, so its GUID still resolves to the destroyed object until a scene
+            // unloads.
             Object.Destroy(plain);
             yield return null;
             Assert.IsTrue(GuidManager.ResolveGuid(PlainGuid) == null);
