@@ -83,13 +83,40 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Updates the dependencies on the next Editor update in Edit Mode. They are never updated immediately,
-        ///     because Unity crashes if a scene is imported while the last open scene closes.
+        ///     Updates the dependencies on the next Editor update in Edit Mode. This has to wait, because Unity crashes
+        ///     if a scene is imported while the last open scene closes.
         /// </summary>
         internal static void RequestDependencyUpdate()
         {
             IsUpToDate = false;
             DeferredUpdate.Request();
+        }
+
+        /// <summary>
+        ///     Updates the dependencies immediately in batch mode and after a script reload, which includes the start of
+        ///     the Editor. A script can already need them before the next Editor update, for example to find out which
+        ///     scenes changed since a release.
+        /// </summary>
+        internal static void OnAssetsImported(string[] imported, bool didDomainReload, bool isBatchMode)
+        {
+            if (_isImporting)
+            {
+                return;
+            }
+
+            // After a branch switch, for example, Unity can reuse an import result from before the scene had a custom
+            // dependency.
+            if (imported.Any(path => HasDependency(path, out GUID scene) && !WasImportedWithDependency(scene)))
+            {
+                RequestDependencyUpdate();
+            }
+
+            if ((didDomainReload || isBatchMode) && !IsUpToDate && GuidRegistryUtility.IsEditing &&
+                (isBatchMode ? GuidReferenceIndex.Current : GuidReferenceIndex.Existing) != null)
+            {
+                // Unity never asks to reload open scenes in batch mode.
+                UpdateDependencies(isBatchMode);
+            }
         }
 
         /// <summary>Updates the dependencies of scenes whose targets changed, and imports these scenes again.</summary>
@@ -204,6 +231,18 @@ namespace EmreeDev.UnityGuidReference.Editor
             SessionState.SetString(DependencyPrefix + scene, hash.ToString());
         }
 
+        private static bool HasDependency(string path, out GUID scene)
+        {
+            scene = default;
+            if (!path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            scene = AssetDatabase.GUIDFromAssetPath(path);
+            return GetDependencyHash(scene) != default;
+        }
+
         /// <summary>
         ///     Checks whether the scene had its custom dependency when it was last imported, which can be seen from the
         ///     extra file in the import result.
@@ -268,28 +307,6 @@ namespace EmreeDev.UnityGuidReference.Editor
                     context.DependsOnCustomDependency(DependencyPrefix + scene);
                     context.SetOutputArtifactData(Marker, new byte[1]);
                 }
-            }
-
-            private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
-            {
-                // After a branch switch, for example, Unity can reuse an import result from before the scene had a
-                // custom dependency.
-                if (!_isImporting && imported.Any(path => HasDependency(path, out GUID scene) && !WasImportedWithDependency(scene)))
-                {
-                    RequestDependencyUpdate();
-                }
-            }
-
-            private static bool HasDependency(string path, out GUID scene)
-            {
-                scene = default;
-                if (!path.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
-                {
-                    return false;
-                }
-
-                scene = AssetDatabase.GUIDFromAssetPath(path);
-                return GetDependencyHash(scene) != default;
             }
         }
 

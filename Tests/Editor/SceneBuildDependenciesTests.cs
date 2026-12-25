@@ -54,6 +54,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         [UnityTest]
         public IEnumerator OpenScene_IsImportedAgain_OnceItCloses([Values] bool closeAll)
         {
+            Assume.That(Application.isBatchMode, Is.False, "In batch mode, open scenes don't have to wait.");
             string path = _targets.path;
             string ownerPath = _owner.path;
             SaveReferenceAsset("A", _cube);
@@ -84,9 +85,9 @@ namespace EmreeDev.UnityGuidReference.Tests
         public IEnumerator ClosedScene_FollowsItsReferences()
         {
             string path = _targets.path;
+            Hash128 unreferenced = AssetDatabase.GetAssetDependencyHash(path);
             SaveReferenceAsset("A", _cube);
             SaveReferenceAsset("B", _cube);
-            Hash128 unreferenced = AssetDatabase.GetAssetDependencyHash(path);
             CloseScene(_targets);
             yield return WaitForUpdate();
             Hash128 withCube = SceneBuildDependencies.GetDependencyHash(_targetsGuid);
@@ -223,6 +224,43 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDependencyHash(_targetsGuid), "An import could run in the middle of a lookup.");
             yield return WaitForUpdate();
             Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
+        }
+
+        /// <summary>
+        ///     A script that runs as soon as the Editor starts needs the new hashes before the next Editor update. An
+        ///     open scene still has to wait, because Unity would ask the user to reload it.
+        /// </summary>
+        [Test]
+        public void ScriptReload_ImportsClosedScenes_WithoutWaitingForAnUpdate()
+        {
+            Assume.That(Application.isBatchMode, Is.False, "In batch mode, open scenes don't have to wait.");
+            SaveReferenceAsset("A", _cube);
+            Hash128 before = AssetDatabase.GetAssetDependencyHash(_targetsGuid);
+            SceneBuildDependencies.OnAssetsImported(new string[0], true, false);
+            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDependencyHash(_targetsGuid), "An open scene was imported again.");
+
+            CloseScene(_targets);
+            SceneBuildDependencies.OnAssetsImported(new string[0], false, false);
+            Assert.AreEqual(default(Hash128), SceneBuildDependencies.GetDependencyHash(_targetsGuid), "Any other import should leave it to the next update.");
+
+            SceneBuildDependencies.OnAssetsImported(new string[0], true, false);
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
+            Assert.AreNotEqual(before, AssetDatabase.GetAssetDependencyHash(_targetsGuid));
+        }
+
+        [Test]
+        public void ImportInBatchMode_BuildsAMissingIndex_AndImportsOpenScenesToo()
+        {
+            SaveReferenceAsset("A", _cube);
+            SceneBuildDependencies.RequestDependencyUpdate();
+            File.Delete("Library/GuidReferenceIndex.bin");
+            typeof(GuidReferenceIndex).GetField("_current", BindingFlags.Static | BindingFlags.NonPublic).SetValue(null, null);
+            Assert.IsNull(GuidReferenceIndex.Existing);
+
+            SceneBuildDependencies.OnAssetsImported(new string[0], false, true);
+            Assert.IsNotNull(GuidReferenceIndex.Existing);
+            Assert.IsTrue(SceneBuildDependencies.WasImportedWithDependency(_targetsGuid));
+            Assert.IsTrue(_targets.isLoaded && !_targets.isDirty && _cube, "The open scene was loaded again.");
         }
 
         [Test]

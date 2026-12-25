@@ -77,7 +77,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         [InitializeOnLoadMethod]
         private static void StartScanIfNoIndex()
         {
-            // In batch mode, the index may never be needed, so it is only built when something uses it.
+            // In batch mode, the index is built on the first import instead, because a script can need it before the
+            // first Editor update.
             if (Application.isBatchMode)
             {
                 return;
@@ -262,7 +263,15 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private sealed class ImportHook : AssetPostprocessor
         {
-            private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
+            // Unity also calls this after every script reload, even if nothing was imported.
+            private static void OnPostprocessAllAssets(string[] imported, string[] deleted, string[] moved, string[] movedFrom,
+                bool didDomainReload)
+            {
+                UpdateIndex(imported, deleted, moved, movedFrom);
+                SceneBuildDependencies.OnAssetsImported(imported, didDomainReload, Application.isBatchMode);
+            }
+
+            private static void UpdateIndex(string[] imported, string[] deleted, string[] moved, string[] movedFrom)
             {
                 string[] changed = imported.Concat(moved).Where(CanHoldReferences).Distinct().ToArray();
                 string[] removed = deleted.Concat(movedFrom).Where(CanHoldReferences).ToArray();

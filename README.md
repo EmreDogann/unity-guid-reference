@@ -68,5 +68,8 @@ public class TestComponent : MonoBehaviour
 }
 ```
 
+## Addressables
+Before you check for content update restrictions in the Editor, close the scenes that contain referenced objects. The check can miss new references to objects in an open scene. Build scripts that run in batch mode don't need this.
+
 ## Bugs
 This package is still a Work-In-Progress and has not been fully tested for all edge cases. If you encounter a bug, please create an issue on this repo and I will try my best to help you out! :)
