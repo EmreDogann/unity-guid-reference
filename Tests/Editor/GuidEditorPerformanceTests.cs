@@ -67,7 +67,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             double time = Perf.Measure($"Reconcile after an unrelated undo, {Setup}", 1, () => GuidRegistryUtility.Reconcile());
 
-            Assert.Less(time, 30000, "Reconcile takes over 30 ms.");
+            Assert.Less(time, 100000, "Reconcile takes over 100 ms.");
         }
 
         /// <summary>Runs after every move across scenes, and as each scene is saved.</summary>

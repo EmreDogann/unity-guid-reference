@@ -82,6 +82,36 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [UnityTest]
+        public IEnumerator Scan_StartsAgain_AfterADomainReload()
+        {
+            if (Get("stage") == "")
+            {
+                SetUpReferencedScene();
+                System.IO.File.Delete("Library/GuidReferenceIndex.bin");
+                GuidReferenceIndex.StartScan(0);
+                SessionState.SetString(Key + "stage", "scan");
+                EditorUtility.RequestScriptReload();
+                yield return new WaitForDomainReload();
+            }
+
+            // Nothing here asks for the index, so only the background scan can make it.
+            for (double end = EditorApplication.timeSinceStartup + 60; GuidReferenceIndex.Existing == null && EditorApplication.timeSinceStartup < end;)
+            {
+                yield return null;
+            }
+
+            GuidReferenceIndex index = GuidReferenceIndex.Existing;
+            bool hasScene = index != null && index.Files.ContainsKey(ScenePath);
+            int files = index?.Files.Count ?? 0;
+            int expected = GuidReferenceIndex.Build().Files.Count;
+            CleanUp();
+
+            Assert.IsNotNull(index, "No scan ran after the reload.");
+            Assert.IsTrue(hasScene);
+            Assert.AreEqual(expected, files);
+        }
+
+        [UnityTest]
         public IEnumerator PlayMode_WithoutDomainReload_HoldsNoEditModeObjects()
         {
             // Left over from a run that failed in Play Mode.
@@ -361,6 +391,9 @@ namespace EmreeDev.UnityGuidReference.Tests
                 SetUpReferencedScene();
                 SetPlayModeOptions(options);
                 SessionState.SetString(Key + "stage", "referenced");
+
+                // On no threads, so entering Play Mode has to finish it.
+                GuidReferenceIndex.StartScan(0);
                 yield return new EnterPlayMode();
             }
 
@@ -371,6 +404,8 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Scene scene = SceneManager.GetSceneByPath(ScenePath);
                 Check(() =>
                 {
+                    Assert.IsNull(GuidReferenceIndex.Scan);
+                    Assert.IsNotNull(GuidReferenceIndex.Existing);
                     GameObject cube = Find(scene, "Cube");
                     var asker = Find(scene, "Asker").GetComponent<AwakeReference>();
                     Assert.AreSame(cube, asker.Resolved, "The target's own scene can't resolve it in Awake.");

@@ -37,6 +37,9 @@ namespace EmreeDev.UnityGuidReference.Tests
             // Unity gives a scene made at the same path the same asset GUID again.
             ReferencedObjects.Forget();
 
+            // A background scan would change what waits, and how many passes run.
+            Assert.IsNotNull(GuidReferenceIndex.Current);
+
             // A modal dialog would stop the test run.
             DeleteWarnings.Clear();
             UndoOnDeleteWarning = false;

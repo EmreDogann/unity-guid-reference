@@ -25,6 +25,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static Dictionary<GUID, List<CachedTarget>> _targetsByGuid;
         private static Dictionary<GUID, Dictionary<ulong, List<CachedTarget>>> _targetsByScene;
 
+        // False if they were made while the index wasn't there yet, so only from Lines.
+        private static bool _hasIndex;
+
         // The stored targets of references seen since the tables were last dropped. The index only knows saved files.
         private static readonly Dictionary<string, CachedTarget> Lines = new Dictionary<string, CachedTarget>();
 
@@ -203,7 +206,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
-            isNew = Lines.TryAdd(line, target) && _targetsByGuid != null && AddTarget(target);
+            isNew = Lines.TryAdd(line, target) && _targetsByGuid != null && AddTarget(target) && _hasIndex;
             return true;
         }
 
@@ -273,7 +276,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>Looks in one pass for all of the scene's targets that weren't looked for yet.</summary>
         private static void Search(FoundObjects known)
         {
-            BuildTables();
+            // The stored target that asks is in Lines, so this doesn't have to wait.
+            BuildTables(false);
             if (!_targetsByScene.TryGetValue(known.SceneGuid, out Dictionary<ulong, List<CachedTarget>> targets))
             {
                 return;
@@ -440,14 +444,22 @@ namespace EmreeDev.UnityGuidReference.Editor
             return false;
         }
 
-        private static void BuildTables()
+        /// <param name="wait">Whether to wait for the index if the background scan still makes it.</param>
+        private static void BuildTables(bool wait = true)
         {
-            if (_targetsByGuid != null)
+            bool withIndex = wait || GuidReferenceIndex.Scan == null;
+            if (_targetsByGuid != null && (_hasIndex || !withIndex))
             {
                 return;
             }
 
-            IEnumerable<CachedTarget> targets = GuidReferenceIndex.Current.Files.Values.SelectMany(file => file.References).Concat(Lines.Values);
+            IEnumerable<CachedTarget> targets = Lines.Values;
+            if (withIndex)
+            {
+                targets = GuidReferenceIndex.Current.Files.Values.SelectMany(file => file.References).Concat(targets);
+            }
+
+            _hasIndex = withIndex;
             _targetsByGuid = new Dictionary<GUID, List<CachedTarget>>();
             _targetsByScene = new Dictionary<GUID, Dictionary<ulong, List<CachedTarget>>>();
             foreach (CachedTarget target in targets)

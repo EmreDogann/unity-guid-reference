@@ -89,6 +89,58 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(passes, ReferencedObjects.Passes);
         }
 
+        /// <summary>A scan on no threads runs until something waits for it.</summary>
+        [Test]
+        public void ReadingAReference_DoesntWaitForTheScan()
+        {
+            _holder.array = new[] { new GuidReference() };
+            GUID colliderGuid = Assign(_holder, "colliderRef", _cube.GetComponent<BoxCollider>());
+            GUID cubeGuid = Assign(_holder, "array.Array.data[0]", _cube);
+            AssignWithoutEntry("gameObjectRef", _cube);
+            GuidReferenceIndex.StartScan(0);
+            Reopen();
+            ReferencedObjects.Forget();
+
+            Assert.AreSame(_cube, _holder.gameObjectRef.GameObject);
+            Assert.AreSame(_cube, _holder.array[0].GameObject);
+            Assert.AreSame(_cube.GetComponent<BoxCollider>(), _holder.colliderRef.Component);
+            Assert.IsNotNull(GuidReferenceIndex.Scan, "Reading a stored target waited.");
+
+            // Now the lookups that need the index, which must not use the tables from before.
+            Assert.IsTrue(GuidManager.TryGetGuid(_cube, out GUID guid));
+            Assert.AreEqual(cubeGuid, guid);
+            Assert.IsNull(GuidReferenceIndex.Scan);
+            Assert.AreSame(_cube.GetComponent<BoxCollider>(), GuidManager.ResolveGuid(colliderGuid));
+        }
+
+        /// <summary>Another GUID than the hash, so that only the file can give it.</summary>
+        [Test]
+        public void LookupsThatNeedTheIndex_WaitForTheScan()
+        {
+            GUID merged = Parse(MergedGuidText);
+            string path = $"{TempFolder}/A.asset";
+            var asset = ScriptableObject.CreateInstance<GuidReferenceAsset>();
+            AssetDatabase.CreateAsset(asset, path);
+            using (var serializedObject = new SerializedObject(asset))
+            {
+                serializedObject.FindProperty("reference." + GuidReferenceBase.GuidField).stringValue = MergedGuidText;
+                serializedObject.FindProperty("reference." + GuidReferenceBase.CachedTargetField).stringValue = CachedTarget.Describe(merged, _cube);
+                serializedObject.ApplyModifiedProperties();
+            }
+
+            AssetDatabase.SaveAssets();
+
+            GuidReferenceIndex.StartScan(0);
+            ReferencedObjects.Forget();
+            Assert.AreSame(_cube, GuidManager.ResolveGuid(merged));
+            Assert.IsNull(GuidReferenceIndex.Scan);
+
+            GuidReferenceIndex.StartScan(0);
+            ReferencedObjects.Forget();
+            Assert.AreEqual(merged, Assign(_holder, "gameObjectRef", _cube), "The object got a second GUID.");
+            Assert.IsNull(GuidReferenceIndex.Scan);
+        }
+
         [Test]
         public void MissesThatNoOpenSceneCanSolve_RunNoPass()
         {

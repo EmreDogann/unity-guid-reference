@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
-using System.Threading.Tasks;
 using UnityEditor;
 using UnityEngine;
 using GUID = UnityEngine.GUID;
@@ -18,25 +17,28 @@ namespace EmreeDev.UnityGuidReference.Editor
     {
         private const string CachePath = "Library/GuidReferenceIndex.bin";
 
-        private const int MaxThreads = 8;
+        private const int BackgroundThreads = 2;
 
         /// <summary>The files that can hold a reference.</summary>
         private static readonly string[] Extensions = { ".unity", ".prefab", ".asset", ".playable", ".controller" };
 
         // Lazy constructed.
         private static GuidReferenceIndex _current;
+        private static int _progressId;
 
         // By asset path, without empty ones.
         private readonly Dictionary<string, FileGuids> _files = new Dictionary<string, FileGuids>(StringComparer.Ordinal);
 
-        /// <summary>The project's index, from the cache if there is one.</summary>
+        /// <summary>The project's index. Waits for the background scan if that still runs.</summary>
         internal static GuidReferenceIndex Current
         {
             get
             {
                 if (Existing == null)
                 {
-                    _current = Build();
+                    GuidFileScan scan = TakeScan() ?? CreateScan();
+                    scan.Finish();
+                    _current = scan.Index;
                     _current.Save(CachePath);
                 }
 
@@ -44,18 +46,102 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
-        /// <summary>The project's index, or null if nothing has used it yet.</summary>
-        internal static GuidReferenceIndex Existing => _current ??= Load(CachePath);
+        /// <summary>The project's index, or null if there is none yet.</summary>
+        internal static GuidReferenceIndex Existing => _current ??= Scan == null ? Load(CachePath) : null;
+
+        /// <summary>The background scan that makes the index, or null if none runs.</summary>
+        internal static GuidFileScan Scan { get; private set; }
 
         /// <summary>The files with a reference or a registry entry, by asset path.</summary>
         internal IReadOnlyDictionary<string, FileGuids> Files => _files;
 
+        [InitializeOnLoadMethod]
+        private static void ScanIfNeeded()
+        {
+            // Nobody works in batch mode, so there the first use builds the index.
+            if (Application.isBatchMode)
+            {
+                return;
+            }
+
+            // Later, because Unity may still be importing.
+            EditorApplication.delayCall += () =>
+            {
+                if (Existing == null && Scan == null)
+                {
+                    StartScan(BackgroundThreads);
+                }
+            };
+
+            // The game's lookups must not have to wait.
+            EditorApplication.playModeStateChanged += state =>
+            {
+                if (state == PlayModeStateChange.ExitingEditMode && Scan != null)
+                {
+                    _ = Current;
+                }
+            };
+
+            AssemblyReloadEvents.beforeAssemblyReload += StopScan;
+            EditorApplication.quitting += StopScan;
+        }
+
+        /// <summary>Makes the index anew in the background.</summary>
+        internal static void StartScan(int threads)
+        {
+            StopScan();
+            _current = null;
+            Scan = CreateScan();
+            Scan.UseThreads(threads);
+            _progressId = Progress.Start("Looking for GUID references", "Reading the project's files");
+            EditorApplication.update += FollowScan;
+        }
+
+        private static void FollowScan()
+        {
+            // Unity still calls this if an earlier callback in the same update ended the scan.
+            if (Scan == null)
+            {
+                return;
+            }
+
+            Progress.Report(_progressId, Scan.Progress);
+            if (Scan.IsDone)
+            {
+                _ = Current;
+            }
+        }
+
+        private static void StopScan()
+        {
+            TakeScan()?.Stop();
+        }
+
+        private static GuidFileScan TakeScan()
+        {
+            GuidFileScan scan = Scan;
+            if (scan != null)
+            {
+                Scan = null;
+                EditorApplication.update -= FollowScan;
+                Progress.Remove(_progressId);
+            }
+
+            return scan;
+        }
+
+        /// <summary>A scan of every file in the project.</summary>
+        private static GuidFileScan CreateScan()
+        {
+            return new GuidFileScan(new GuidReferenceIndex(), AssetDatabase.GetAllAssetPaths().Where(IsIndexed));
+        }
+
         /// <summary>Reads every file in the project.</summary>
         internal static GuidReferenceIndex Build()
         {
-            var index = new GuidReferenceIndex();
-            index.Update(AssetDatabase.GetAllAssetPaths().Where(IsIndexed), Array.Empty<string>());
-            return index;
+            GuidFileScan scan = CreateScan();
+            scan.Finish();
+            return scan.Index;
         }
 
         /// <summary>Forgets the removed files, then reads the changed ones.</summary>
@@ -68,24 +154,11 @@ namespace EmreeDev.UnityGuidReference.Editor
                 updated |= _files.Remove(path);
             }
 
-            string[] paths = changed.ToArray();
-
-            // A package's files aren't at their asset path.
-            string[] filePaths = paths.Select(FileUtil.GetPhysicalPath).ToArray();
-            var read = new FileGuids[paths.Length];
-            Parallel.For(0, paths.Length, new ParallelOptions { MaxDegreeOfParallelism = MaxThreads },
-                i => read[i] = Read(paths[i], filePaths[i]));
-
-            for (int i = 0; i < paths.Length; i++)
-            {
-                updated |= Set(paths[i], read[i]);
-            }
-
-            return updated;
+            return new GuidFileScan(this, changed).Finish() || updated;
         }
 
         /// <returns>Null if the file is gone, or the known content if it can't be read.</returns>
-        private FileGuids Read(string path, string filePath)
+        internal FileGuids Read(string path, string filePath)
         {
             try
             {
@@ -103,7 +176,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
-        private bool Set(string path, FileGuids file)
+        internal bool Set(string path, FileGuids file)
         {
             if (file == null || file.IsEmpty)
             {
@@ -199,7 +272,11 @@ namespace EmreeDev.UnityGuidReference.Editor
                     return;
                 }
 
-                if (Existing == null)
+                if (Scan != null)
+                {
+                    Scan.ReadAgain(changed, removed);
+                }
+                else if (Existing == null)
                 {
                     // A cache from another version would miss this change.
                     File.Delete(CachePath);

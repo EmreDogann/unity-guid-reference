@@ -1,7 +1,9 @@
+using System.Collections;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
 using UnityEditor;
@@ -9,6 +11,7 @@ using UnityEditor.PackageManager;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using UnityEngine.TestTools;
 using Object = UnityEngine.Object;
 using PackageInfo = UnityEditor.PackageManager.PackageInfo;
 
@@ -25,9 +28,6 @@ namespace EmreeDev.UnityGuidReference.Tests
         public void CreateTargets()
         {
             _targets = CreateScene("Targets");
-
-            // Imports only update an index that exists.
-            Assert.IsNotNull(GuidReferenceIndex.Current);
         }
 
         [TearDown]
@@ -211,7 +211,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             AssertEqualsAFullBuild("Deleted");
         }
 
-        /// <summary>Most projects have no use for the index yet, so an import must not read all their files.</summary>
+        /// <summary>An import must not have to wait until all the project's files are read.</summary>
         [Test]
         public void Import_WithoutAnIndex_DoesntBuildIt_AndDropsAnUnusableCache()
         {
@@ -229,6 +229,60 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             CollectionAssert.AreEqual(new[] { guid }, FindReferences($"{TempFolder}/A.asset"));
             Assert.IsTrue(File.Exists(cache), "The first use builds the index and its cache.");
+        }
+
+        /// <summary>The changes come after the scan has read every file, but before it ends.</summary>
+        [Test]
+        public void ChangesDuringAScan_AreInTheIndex()
+        {
+            var assets = new Dictionary<string, GuidReferenceAsset>();
+            foreach (string name in new[] { "Changed", "Moved", "Deleted", "Replaced" })
+            {
+                assets.Add(name, ScriptableObject.CreateInstance<GuidReferenceAsset>());
+                AssetDatabase.CreateAsset(assets[name], $"{TempFolder}/{name}.asset");
+                AssignNewTarget(assets[name], "reference");
+            }
+
+            AssetDatabase.SaveAssets();
+
+            // Assigned before the scan, because assigning waits for it, but only saved during it.
+            GUID changed = AssignNewTarget(assets["Changed"], "reference");
+            var added = ScriptableObject.CreateInstance<GuidReferenceAsset>();
+            GUID inAdded = AssignNewTarget(added, "reference");
+            GuidReferenceIndex.StartScan(2);
+            GuidFileScan scan = GuidReferenceIndex.Scan;
+            Assert.IsTrue(SpinWait.SpinUntil(() => scan.IsDone, 60000), "The scan doesn't end by itself.");
+
+            AssetDatabase.CreateAsset(added, $"{TempFolder}/Added.asset");
+            AssetDatabase.SaveAssets();
+            Assert.IsEmpty(AssetDatabase.MoveAsset($"{TempFolder}/Moved.asset", $"{TempFolder}/New.asset"));
+            Assert.IsTrue(AssetDatabase.DeleteAsset($"{TempFolder}/Deleted.asset"));
+            Assert.IsTrue(AssetDatabase.DeleteAsset($"{TempFolder}/Replaced.asset"));
+            Assert.IsTrue(AssetDatabase.CopyAsset($"{TempFolder}/Changed.asset", $"{TempFolder}/Replaced.asset"));
+            Assert.AreSame(scan, GuidReferenceIndex.Scan, "A change ended the scan.");
+            Assert.IsNull(GuidReferenceIndex.Existing);
+
+            AssertEqualsAFullBuild();
+            Assert.IsNull(GuidReferenceIndex.Scan);
+            CollectionAssert.AreEqual(new[] { changed }, FindReferences($"{TempFolder}/Changed.asset"));
+            CollectionAssert.AreEqual(new[] { changed }, FindReferences($"{TempFolder}/Replaced.asset"));
+            CollectionAssert.AreEqual(new[] { inAdded }, FindReferences($"{TempFolder}/Added.asset"));
+        }
+
+        [UnityTest]
+        public IEnumerator Scan_EndsByItself_AndSavesTheCache()
+        {
+            File.Delete("Library/GuidReferenceIndex.bin");
+            GuidReferenceIndex.StartScan(1);
+            for (double end = EditorApplication.timeSinceStartup + 60; GuidReferenceIndex.Scan != null && EditorApplication.timeSinceStartup < end;)
+            {
+                yield return null;
+            }
+
+            Assert.IsNull(GuidReferenceIndex.Scan);
+            Assert.IsNotNull(GuidReferenceIndex.Existing);
+            AssertSame(GuidReferenceIndex.Current, GuidReferenceIndex.Load("Library/GuidReferenceIndex.bin"));
+            AssertEqualsAFullBuild();
         }
 
         [Test]
