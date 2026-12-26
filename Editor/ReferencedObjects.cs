@@ -147,7 +147,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <param name="changed">
         ///     The GameObjects that may contain a missing object, and whether their children may contain one too.
         /// </param>
-        internal static void UpdateFoundObjects(IEnumerable<(GameObject Object, bool WithChildren)> changed = null)
+        /// <param name="deleted">Each GUID of an object that was deleted since the last update is added to this list.</param>
+        internal static void UpdateFoundObjects(IEnumerable<(GameObject Object, bool WithChildren)> changed = null,
+            List<(GUID Guid, EntityId Target)> deleted = null)
         {
             if (!GuidRegistryUtility.IsEditing)
             {
@@ -157,12 +159,14 @@ namespace EmreeDev.UnityGuidReference.Editor
             bool notify = false;
             foreach (FoundObjects found in Found.Values)
             {
-                foreach (KeyValuePair<TargetKey, Object> pair in found.Objects.Where(pair => !pair.Value).ToArray())
+                KeyValuePair<TargetKey, Object>[] destroyed = found.Objects.Where(pair => !pair.Value).ToArray();
+                foreach (KeyValuePair<TargetKey, Object> pair in destroyed)
                 {
                     found.Objects.Remove(pair.Key);
                     found.Missing.Add(pair.Key, pair.Value.GetEntityId());
                     notify = true;
                 }
+
 
                 // An undo restores a deleted object with the same entity ID.
                 foreach (KeyValuePair<TargetKey, EntityId> pair in found.Missing.ToArray())
@@ -174,16 +178,26 @@ namespace EmreeDev.UnityGuidReference.Editor
                     }
                 }
 
-                if (changed == null || found.Missing.Count == 0)
+                if (changed != null && found.Missing.Count > 0)
                 {
-                    continue;
+                    foreach (KeyValuePair<TargetKey, Object> pair in FindObjects(found.Scene, found.Missing.Keys.ToHashSet(),
+                                 changed.Where(change => change.Object.scene == found.Scene)))
+                    {
+                        found.SetFound(pair.Key, pair.Value);
+                        notify = true;
+                    }
                 }
 
-                foreach (KeyValuePair<TargetKey, Object> pair in FindObjects(found.Scene, found.Missing.Keys.ToHashSet(),
-                             changed.Where(change => change.Object.scene == found.Scene)))
+                if (deleted != null && destroyed.Length > 0)
                 {
-                    found.SetFound(pair.Key, pair.Value);
-                    notify = true;
+                    BuildTargetTables(waitForScan: false);
+                    foreach (KeyValuePair<TargetKey, Object> pair in destroyed)
+                    {
+                        if (found.Missing.ContainsKey(pair.Key) && TryGetTargets(found.SceneGuid, pair.Key, out List<CachedTarget> targets))
+                        {
+                            deleted.AddRange(targets.Select(target => (target.Guid, pair.Value.GetEntityId())));
+                        }
+                    }
                 }
             }
 
@@ -424,6 +438,22 @@ namespace EmreeDev.UnityGuidReference.Editor
         {
             BuildTargetTables();
             return _targetsByGuid.ContainsKey(guid);
+        }
+
+        /// <summary>
+        ///     Returns the deleted objects that are the target of a known reference and can't be replaced by another
+        ///     object with the same GUID. A reference that was changed but not saved yet still counts here.
+        /// </summary>
+        internal static (GUID Guid, EntityId Target)[] GetReferencedTargets(List<(GUID Guid, EntityId Target)> deleted)
+        {
+            if (deleted.Count == 0)
+            {
+                return Array.Empty<(GUID, EntityId)>();
+            }
+
+            BuildTargetTables(waitForScan: false);
+            return deleted.Where(pair => _targetsByGuid.ContainsKey(pair.Guid) &&
+                                         !(GuidLookup.TryResolveRegistered(pair.Guid, out Object other) && other)).ToArray();
         }
 
         /// <summary>Parses the line and adds its target to the tables, if they were already built.</summary>

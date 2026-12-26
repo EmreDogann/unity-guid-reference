@@ -617,6 +617,8 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Assert.IsTrue(saved.GameObject && holder.colliderRef.Component && holder.array[0].GameObject);
                 if (deleteOne)
                 {
+                    // The dialog could appear before the reload, and would stop the test run.
+                    GuidDeleteWarning.Ask = _ => false;
                     Undo.DestroyObjectImmediate(deleted);
                 }
 

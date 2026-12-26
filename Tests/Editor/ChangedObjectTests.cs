@@ -218,6 +218,23 @@ namespace EmreeDev.UnityGuidReference.Tests
             AssertReferencesResolve(guids, GetChangedCount(change), "after reopening");
         }
 
+        /// <summary>
+        ///     A changed object has an entry and is also known from its reference, but it only counts once.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator DeletingChangedObjects_CountsEachOnce([Values] Change change)
+        {
+            CreateReferencedCrate(change);
+            yield return WaitForSearch();
+
+            Apply(change, InteractionMode.UserAction);
+            yield return null;
+            Undo.IncrementCurrentGroup();
+            Undo.DestroyObjectImmediate(_crate);
+            yield return WaitForSearch();
+            CollectionAssert.AreEqual(new[] { 3 }, DeleteWarnings);
+        }
+
         [UnityTest]
         public IEnumerator ChangeAfterAnUndo_IsFollowed()
         {

@@ -141,6 +141,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GUID firstGuid = CreateGuid(first);
             GUID secondGuid = CreateGuid(second);
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            Assert.AreEqual(firstGuid, SaveReferenceAsset("A", first));
             string path = scene.path;
             EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -165,7 +166,8 @@ namespace EmreeDev.UnityGuidReference.Tests
             Undo.DestroyObjectImmediate(registry.entries[0].target);
             yield return null;
             Assert.AreSame(other, GuidManager.ResolveGuid(firstGuid));
-            CollectionAssert.IsEmpty(DeleteWarnings, "The delete warned about a GUID that still resolves.");
+            yield return null;
+            CollectionAssert.IsEmpty(DeleteWarnings, "The delete warned about a reference that still works.");
         }
 
         private static int CountOccurrences(string text, string value)

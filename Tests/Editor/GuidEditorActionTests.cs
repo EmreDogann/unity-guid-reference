@@ -124,6 +124,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             System.Type type = target.GetType();
             GUID guid = CreateGuid(target);
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            Assert.AreEqual(guid, SaveReferenceAsset("A", target));
 
             Undo.IncrementCurrentGroup();
             Undo.DestroyObjectImmediate(target);

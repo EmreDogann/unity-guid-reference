@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
@@ -124,6 +125,30 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
+        ///     Before the delete warning is shown, every script in the scenes with unsaved changes is checked for the
+        ///     deleted object's GUID.
+        /// </summary>
+        [Test]
+        public void FindingUsedGuids_InALargeScene_StaysFast()
+        {
+            const int scriptCount = 10000;
+            Scene scene = CreateScene();
+            var holder = new GameObject("Holder").AddComponent<GuidReferenceHolder>();
+            for (int i = 1; i < scriptCount; i++)
+            {
+                new GameObject("Object" + i, typeof(GuidReferenceHolder));
+            }
+
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            GUID used = AssignReference(holder, "gameObjectRef", holder.gameObject);
+            Assert.IsTrue(scene.isDirty);
+            var guids = new HashSet<GUID> { used, Perf.MakeGuid(5, 1) };
+            double time = Perf.Measure($"Looking for a GUID in {scriptCount} scripts", 1,
+                () => CollectionAssert.AreEqual(new[] { used }, GuidReferenceUtility.FindUsedGuids(guids)));
+            Assert.Less(time, 500000, "Looking for a GUID takes over 500 ms.");
+        }
+
+        /// <summary>
         ///     The first lookup that no registry can answer searches the whole scene. After that, a change to the scene
         ///     only checks whether the objects that were found still exist.
         /// </summary>
@@ -197,9 +222,16 @@ namespace EmreeDev.UnityGuidReference.Tests
                 (GameObject, bool)[] changed = { (objects[0], true) };
                 double oneChange = Perf.Measure($"Checking one changed object for a broken reference, {setup}", 1,
                     () => ReferencedObjects.UpdateFoundObjects(changed));
+                for (int i = 1; i <= targetCount; i++)
+                {
+                    UnityEngine.Object.DestroyImmediate(objects[i * objectCount / targetCount - 1]);
+                }
+
+                double delete = Perf.MeasureOnce($"Counting {targetCount} deleted objects", () => GuidRegistryUtility.RemoveDeletedObjects());
 
                 Assert.Less(search, 500000, "Searching takes over 500 ms.");
                 Assert.Less(oneChange, 10000, "Checking one changed object takes over 10 ms.");
+                Assert.Less(delete, 100000, "Counting the deleted objects takes over 100 ms.");
                 Assert.Less(unsavedRead, 500000, "Reading a reference that isn't saved takes over 500 ms.");
                 Assert.Less(tables, 100000, "Grouping the targets takes over 100 ms.");
                 Assert.Less(comparison, 100000, "Comparing the scenes' targets takes over 100 ms.");

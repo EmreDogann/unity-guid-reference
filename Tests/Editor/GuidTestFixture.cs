@@ -19,7 +19,7 @@ namespace EmreeDev.UnityGuidReference.Tests
     {
         protected const string TempFolder = "Assets/__GuidTests";
 
-        /// <summary>Contains the number of orphans for each deletion warning that was shown during the test.</summary>
+        /// <summary>Contains the number of deleted objects for each warning that was shown during the test.</summary>
         protected static readonly List<int> DeleteWarnings = new List<int>();
 
         /// <summary>Set this to true to undo the deletion when the warning is shown.</summary>

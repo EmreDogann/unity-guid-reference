@@ -1,47 +1,50 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using UnityEditor;
 using UnityEngine;
+using GUID = UnityEngine.GUID;
 
 namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
-    ///     Warns when deleting objects or components leaves GUIDs without a target, and offers to undo the deletion.
+    ///     Warns when objects or components that references still need are deleted, and offers to undo the deletion.
     /// </summary>
     internal static class GuidDeleteWarning
     {
-        internal const string Title = "Cross scene references may break";
+        internal const string Title = "Deleted objects are still referenced";
 
         /// <summary>
-        ///     Replaces the dialog in tests. It gets the number of orphaned GUIDs, and returns true to undo the
+        ///     Replaces the dialog in tests. It gets the number of deleted objects, and returns true to undo the
         ///     deletion.
         /// </summary>
         internal static Func<int, bool> Ask;
 
         private static readonly EditorDeferred DeferredWarning = new EditorDeferred(ShowQueuedWarning);
 
-        private static int _orphanedSinceLastWarning;
+        private static readonly List<(GUID Guid, EntityId Target)> DeletedSinceLastWarning = new List<(GUID, EntityId)>();
 
         private static int _deleteUndoGroup;
 
-        internal static string GetOrphanedMessage(int count)
+        internal static string GetMessage(int count)
         {
-            return count == 1
-                ? "1 deleted object may still be used by cross scene references. They won't work any more."
-                : $"{count} deleted objects may still be used by cross scene references. They won't work any more.";
+            return (count == 1 ? "1 deleted object is" : $"{count} deleted objects are") +
+                   " still used by cross scene references, which won't work any more. You can undo the delete now, or " +
+                   "find the references later in Project Auditor and assign them again.";
         }
 
         /// <summary>
         ///     Shows the warning on the next Editor update, so that the dialog and the undo don't run inside Unity's
         ///     change event.
         /// </summary>
-        internal static void QueueWarning(int count)
+        internal static void QueueWarning((GUID Guid, EntityId Target)[] deleted)
         {
-            if (count <= 0)
+            if (deleted.Length == 0)
             {
                 return;
             }
 
-            _orphanedSinceLastWarning += count;
+            DeletedSinceLastWarning.AddRange(deleted);
             _deleteUndoGroup = Undo.GetCurrentGroup();
             DeferredWarning.Request();
         }
@@ -49,13 +52,18 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static void DiscardQueuedWarning()
         {
             DeferredWarning.Cancel();
-            _orphanedSinceLastWarning = 0;
+            DeletedSinceLastWarning.Clear();
         }
 
         private static void ShowQueuedWarning()
         {
-            int count = _orphanedSinceLastWarning;
-            _orphanedSinceLastWarning = 0;
+            int count = CountStillReferenced();
+            DeletedSinceLastWarning.Clear();
+            if (count == 0)
+            {
+                return;
+            }
+
             bool isLastAction = Undo.GetCurrentGroup() == _deleteUndoGroup;
             if (!(Ask?.Invoke(count) ?? ShowUndoDialog(count)))
             {
@@ -72,11 +80,21 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
+        /// <summary>
+        ///     Leaves out objects whose references were changed or deleted as well. An object with several GUIDs only
+        ///     counts once.
+        /// </summary>
+        private static int CountStillReferenced()
+        {
+            HashSet<GUID> used = GuidReferenceUtility.FindUsedGuids(DeletedSinceLastWarning.Select(deleted => deleted.Guid).ToHashSet());
+            return DeletedSinceLastWarning.Where(deleted => used.Contains(deleted.Guid)).Select(deleted => deleted.Target).Distinct().Count();
+        }
+
         // "Undo" is passed as the dialog's OK button and "OK" as its Cancel button, so that pressing Escape or closing
         // the dialog keeps the deletion.
         private static bool ShowUndoDialog(int count)
         {
-            return EditorUtility.DisplayDialog(Title, GetOrphanedMessage(count), "Undo", "OK");
+            return EditorUtility.DisplayDialog(Title, GetMessage(count), "Undo", "OK");
         }
     }
 }

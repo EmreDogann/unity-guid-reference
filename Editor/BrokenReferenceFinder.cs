@@ -60,8 +60,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return ReadPreviewScene(path, scene => DescribeReferences(GuidReferenceUtility.GetBehaviours(scene.GetRootGameObjects()), broken));
             }
 
-            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
-            return DescribeReferences(prefab ? GuidReferenceUtility.GetBehaviours(prefab) : AssetDatabase.LoadAllAssetsAtPath(path), broken);
+            return DescribeReferences(GuidReferenceUtility.LoadHolders(path), broken);
         }
 
         /// <summary>
@@ -200,12 +199,6 @@ namespace EmreeDev.UnityGuidReference.Editor
             var found = new List<BrokenReference>();
             foreach (Object holder in holders)
             {
-                // A sub-asset with a missing script is null.
-                if (!holder)
-                {
-                    continue;
-                }
-
                 using var serializedObject = new SerializedObject(holder);
                 foreach (SerializedProperty reference in GuidReferenceUtility.FindReferences(serializedObject, guids))
                 {

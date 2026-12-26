@@ -4,6 +4,7 @@ using System.Linq;
 using UnityEditor;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+using GUID = UnityEngine.GUID;
 using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Editor
@@ -130,6 +131,62 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             return cleared;
+        }
+
+        /// <summary>
+        ///     Returns which of the GUIDs a reference has right now. The index only knows how files were last saved, so
+        ///     scenes and assets with unsaved changes are read from memory instead.
+        /// </summary>
+        internal static HashSet<GUID> FindUsedGuids(HashSet<GUID> guids)
+        {
+            HashSet<string> changedAssets = Resources.FindObjectsOfTypeAll<MonoBehaviour>()
+                .Concat<Object>(Resources.FindObjectsOfTypeAll<ScriptableObject>())
+                .Where(obj => EditorUtility.IsPersistent(obj) && EditorUtility.IsDirty(obj)).Select(AssetDatabase.GetAssetPath).ToHashSet();
+            var used = new HashSet<GUID>();
+            if (GuidReferenceIndex.Existing is { } index)
+            {
+                foreach ((string path, FileGuids file) in index.Files)
+                {
+                    GUID[] found = file.References.Select(target => target.Guid).Where(guids.Contains).ToArray();
+                    if (found.Length > 0 && !changedAssets.Contains(path) && !SceneManager.GetSceneByPath(path).isDirty)
+                    {
+                        used.UnionWith(found);
+                    }
+                }
+            }
+
+            HashSet<string> missing = guids.Where(guid => !used.Contains(guid)).Select(guid => guid.ToString()).ToHashSet();
+            if (missing.Count == 0)
+            {
+                return used;
+            }
+
+            IEnumerable<Object> holders = changedAssets.SelectMany(LoadHolders);
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+            {
+                Scene scene = SceneManager.GetSceneAt(i);
+                if (scene.isLoaded && scene.isDirty)
+                {
+                    holders = holders.Concat(GetBehaviours(scene.GetRootGameObjects()));
+                }
+            }
+
+            foreach (Object holder in holders)
+            {
+                using var serializedObject = new SerializedObject(holder);
+                used.UnionWith(FindReferences(serializedObject, missing).Select(GetGuid));
+            }
+
+            return used;
+        }
+
+        /// <summary>
+        ///     Returns the objects in a prefab or another asset that can have references, without the missing scripts.
+        /// </summary>
+        internal static IEnumerable<Object> LoadHolders(string path)
+        {
+            var prefab = AssetDatabase.LoadAssetAtPath<GameObject>(path);
+            return prefab ? GetBehaviours(prefab) : AssetDatabase.LoadAllAssetsAtPath(path).Where(asset => asset);
         }
 
         /// <summary>Returns the scripts on the GameObjects and their children, without the missing ones.</summary>

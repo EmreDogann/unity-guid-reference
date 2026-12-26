@@ -15,10 +15,8 @@ namespace EmreeDev.UnityGuidReference.Editor
     [InitializeOnLoad]
     internal static class GuidRegistryUtility
     {
-        // This list and index are reused to avoid allocating new ones for every call.
+        // This list is reused to avoid allocating a new one for every call.
         private static readonly List<GameObject> Roots = new List<GameObject>();
-
-        private static readonly GuidIndex Expected = new GuidIndex();
 
         // These registries were changed in edit scopes that are still open.
         private static readonly List<GuidRegistry> Edited = new List<GuidRegistry>();
@@ -64,17 +62,16 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Rebuilds the index of each registry whose entries were changed by an undo or a deletion. Returns how
-        ///     many GUIDs no longer resolve because their target was destroyed.
+        ///     Rebuilds the index of each registry whose entries were changed by an undo or a deletion.
         /// </summary>
-        internal static int RebuildOutdatedIndexes()
+        /// <param name="deleted">Each GUID whose target was destroyed is added to this list.</param>
+        internal static void RebuildOutdatedIndexes(List<(GUID Guid, EntityId Target)> deleted = null)
         {
             if (!IsEditing)
             {
-                return 0;
+                return;
             }
 
-            int orphaned = 0;
             List<GuidRegistry> changed = null;
             foreach (GuidRegistry registry in GuidLookup.Registries)
             {
@@ -84,24 +81,32 @@ namespace EmreeDev.UnityGuidReference.Editor
                     continue;
                 }
 
-                Expected.RebuildFrom(registry.entries);
                 (changed ??= new List<GuidRegistry>()).Add(registry);
                 foreach (KeyValuePair<GUID, Object> pair in registry.Index)
                 {
-                    if (!pair.Value && !Expected.Contains(pair.Key))
+                    if (!pair.Value)
                     {
-                        orphaned++;
+                        deleted?.Add((pair.Key, pair.Value.GetEntityId()));
                     }
                 }
             }
 
-            Expected.Clear();
             if (changed != null)
             {
                 GuidLookup.RefreshRegistries(changed);
             }
+        }
 
-            return orphaned;
+        /// <summary>
+        ///     Removes the deleted objects from the lookup, and shows a warning if references still need some of them.
+        /// </summary>
+        /// <param name="changed">See <see cref="ReferencedObjects.UpdateFoundObjects" />.</param>
+        internal static void RemoveDeletedObjects(IEnumerable<(GameObject Object, bool WithChildren)> changed = null)
+        {
+            var deleted = new List<(GUID Guid, EntityId Target)>();
+            RebuildOutdatedIndexes(deleted);
+            ReferencedObjects.UpdateFoundObjects(changed, deleted);
+            GuidDeleteWarning.QueueWarning(ReferencedObjects.GetReferencedTargets(deleted));
         }
 
         /// <summary>
@@ -213,11 +218,17 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             if (destroyed)
             {
-                GuidDeleteWarning.QueueWarning(RebuildOutdatedIndexes());
+                RemoveDeletedObjects(changed);
             }
-
-            if (destroyed || changed.Count > 0)
+            else if (changed.Count > 0)
             {
+                // Saving a prefab can delete objects from its instances. This doesn't show a warning, because "Undo"
+                // may not bring them back.
+                if (updated)
+                {
+                    RebuildOutdatedIndexes();
+                }
+
                 ReferencedObjects.UpdateFoundObjects(changed);
             }
         }
