@@ -180,5 +180,33 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(unloaded.isLoaded);
             CollectionAssert.IsEmpty(FindClosedTestScenes());
         }
+
+        /// <summary>Saving usually adds the entries that references within a scene need.</summary>
+        [Test]
+        public void SavingASceneWithReferencesToItsOwnObjects_DoesNotCreateARegistryAgain()
+        {
+            string[] paths = { ScenePath("Closed"), ScenePath("Open") };
+            foreach (string name in new[] { "Closed", "Open" })
+            {
+                Scene scene = CreateScene(name);
+                var holder = CreateGameObject(scene, "Holder").AddComponent<GuidReferenceHolder>();
+                GameObject target = CreateGameObject(scene, "Target");
+                EditorSceneManager.SaveScene(scene);
+                AssignReference(holder, "gameObjectRef", target);
+                EditorSceneManager.SaveScene(scene);
+            }
+
+            RemoveFromTestScenes();
+            EditorSceneManager.MarkAllScenesDirty();
+            EditorSceneManager.SaveOpenScenes();
+
+            foreach (string path in paths)
+            {
+                StringAssert.DoesNotContain(GuidRegistry.ObjectName, File.ReadAllText(path));
+            }
+
+            Scene open = SceneManager.GetSceneByPath(ScenePath("Open"));
+            Assert.AreSame(FindRoot(open, "Target"), FindRoot(open, "Holder").GetComponent<GuidReferenceHolder>().gameObjectRef.GameObject);
+        }
     }
 }

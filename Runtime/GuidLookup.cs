@@ -105,6 +105,17 @@ namespace EmreeDev.UnityGuidReference
             SceneManager.sceneUnloaded += RemoveDestroyedRuntimeTargets;
         }
 
+        /// <summary>Forgets all callbacks without calling them, which the Editor does when Play Mode stops.</summary>
+        internal static void ClearUnregisteredCallbacks()
+        {
+            UnregisteredCallbacks.Clear();
+        }
+
+        internal static bool HasRegistry(GuidRegistry registry)
+        {
+            return RegistryList.Contains(registry);
+        }
+
         /// <summary>Adds a registry to the lookup, or only rebuilds its index if it was already added.</summary>
         internal static void AddRegistry(GuidRegistry registry)
         {
@@ -213,14 +224,16 @@ namespace EmreeDev.UnityGuidReference
             }
 
             // Objects that were moved to another scene, for example with DontDestroyOnLoad, keep their GUIDs when their
-            // original scene is unloaded.
+            // original scene is unloaded. The scene's own objects keep them until they are destroyed as well, which can be
+            // after the registry.
             if (Application.isPlaying)
             {
                 Scene scene = registry.gameObject.scene;
+                bool isUnloading = !scene.isLoaded;
                 foreach (KeyValuePair<GUID, Object> pair in registry.Index)
                 {
                     Object target = pair.Value;
-                    if (SceneObjects.TryGetScene(target, out Scene targetScene) && targetScene != scene &&
+                    if (SceneObjects.TryGetScene(target, out Scene targetScene) && (isUnloading || targetScene != scene) &&
                         ResolvesTo(pair.Key, target))
                     {
                         RuntimeIndex.AddOrReplace(pair.Key, target);

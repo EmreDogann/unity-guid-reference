@@ -27,6 +27,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         // The index is only loaded or built when it is first needed.
         private static GuidReferenceIndex _current;
         private static int _progressId;
+        private static bool _isCacheOutdated;
 
         // The keys are asset paths, and files without any references or registry entries are left out.
         private readonly Dictionary<string, FileGuids> _files = new Dictionary<string, FileGuids>(StringComparer.Ordinal);
@@ -51,13 +52,20 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal IEnumerable<CachedTarget> References => _files.Values.SelectMany(file => file.References);
 
+        /// <summary>Returns the paths of all scenes whose saved registry lists the GUID.</summary>
+        internal string[] FindScenesListing(GUID guid)
+        {
+            return _files.Where(file => Array.IndexOf(file.Value.Registered, guid) >= 0 && file.Key.EndsWith(".unity", StringComparison.OrdinalIgnoreCase))
+                .Select(file => file.Key).ToArray();
+        }
+
         /// <summary>Waits for the background scan to finish, or reads all files if no scan is running.</summary>
         private static GuidReferenceIndex BuildAndSaveCurrent()
         {
             GuidFileScan scan = DetachBackgroundScan() ?? CreateProjectScan();
             scan.WaitAndUpdateIndex();
             _current = scan.Index;
-            _current.SaveCache(CachePath);
+            SaveCurrent();
             SceneBuildDependencies.RequestDependencyUpdate();
             ReferencedObjects.RequestSearch();
             return _current;
@@ -100,8 +108,36 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
             };
 
-            AssemblyReloadEvents.beforeAssemblyReload += CancelBackgroundScan;
-            EditorApplication.quitting += CancelBackgroundScan;
+            AssemblyReloadEvents.beforeAssemblyReload += CancelScanAndSaveOutdatedCache;
+            EditorApplication.quitting += CancelScanAndSaveOutdatedCache;
+        }
+
+        private static void CancelScanAndSaveOutdatedCache()
+        {
+            CancelBackgroundScan();
+            if (_isCacheOutdated && _current != null)
+            {
+                SaveCurrent();
+            }
+        }
+
+        /// <summary>
+        ///     Saves the current index. If the file can't be written now, for example because a backup tool is reading it,
+        ///     this is tried again later.
+        /// </summary>
+        private static void SaveCurrent()
+        {
+            try
+            {
+                _current.SaveCache(CachePath);
+                _isCacheOutdated = false;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                _isCacheOutdated = true;
+                Debug.LogWarning($"[Cross Scene References] Couldn't write '{CachePath}'. Unity tries again after the next import and before the " +
+                                 $"next script reload.\n{e.Message}");
+            }
         }
 
         /// <summary>Discards the current index and builds a new one in the background.</summary>
@@ -294,7 +330,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
                 else if (_current.UpdateFiles(changed, removed))
                 {
-                    _current.SaveCache(CachePath);
+                    SaveCurrent();
                     ReferencedObjects.ClearSavedTargets();
                     SceneBuildDependencies.RequestDependencyUpdate();
                 }

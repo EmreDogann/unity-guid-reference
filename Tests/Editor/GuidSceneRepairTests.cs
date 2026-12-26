@@ -260,5 +260,204 @@ namespace EmreeDev.UnityGuidReference.Tests
                 }
             }
         }
+
+        /// <summary>
+        ///     Saves a scene with a reference between two of its objects, and returns the path of a copy that wasn't
+        ///     opened yet. No test scene is open afterwards.
+        /// </summary>
+        private static string CreateUnopenedCopy()
+        {
+            Scene original = CreateScene("Original");
+            var holder = CreateGameObject(original, "Holder").AddComponent<GuidReferenceHolder>();
+            GameObject cube = CreateGameObject(original, "Cube");
+            Assert.IsTrue(EditorSceneManager.SaveScene(original));
+            AssignReference(holder, "gameObjectRef", cube);
+            Assert.IsTrue(EditorSceneManager.SaveScene(original));
+            string copy = CopySceneFile(original.path, "Copy");
+            CreateScene("Main");
+            return copy;
+        }
+
+        private static GuidReference FindHolderReference(Scene scene)
+        {
+            return FindRoot(scene, "Holder").GetComponent<GuidReferenceHolder>().gameObjectRef;
+        }
+
+        [Test]
+        public void CopiedFile_SavedAndClosedAtOnce_LosesItsReferences()
+        {
+            string path = CreateUnopenedCopy();
+            Scene copy = OpenAdditive(path);
+            Assert.IsTrue(EditorSceneManager.SaveScene(copy));
+            CloseScene(copy);
+
+            Assert.IsFalse(FindHolderReference(OpenAdditive(path)).HasGuid);
+        }
+
+        [Test]
+        public void CopiedFile_WhoseRegistryIsRemovedFirst_LosesItsReferences()
+        {
+            string path = CreateUnopenedCopy();
+            GuidRegistryRemover.RemoveAll(new List<string> { path });
+
+            Scene copy = OpenAdditive(path);
+            Assert.IsNull(GuidRegistryUtility.FindRegistry(copy));
+            Assert.IsFalse(FindHolderReference(copy).HasGuid);
+        }
+
+        [UnityTest]
+        public IEnumerator CopyOfASceneThatAReferenceWasMovedInto_LosesTheReference([Values] bool withUndo)
+        {
+            Scene scene = CreateScene("Scene");
+            GameObject cube = CreateGameObject(scene, "Cube");
+            Scene other = CreateScene("Other", true);
+            var holder = CreateGameObject(other, "Holder").AddComponent<GuidReferenceHolder>();
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            GUID guid = AssignReference(holder, "gameObjectRef", cube);
+            Assert.IsNull(GuidRegistryUtility.FindRegistry(scene));
+            if (withUndo)
+            {
+                MoveToScene(holder.gameObject, scene);
+                yield return null;
+            }
+            else
+            {
+                SceneManager.MoveGameObjectToScene(holder.gameObject, scene);
+            }
+
+            EditorSceneManager.MarkAllScenesDirty();
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+
+            Assert.AreEqual(cube, GetEntry(scene, guid).target);
+            Assert.IsFalse(scene.isDirty, "The new entry wasn't saved.");
+            Scene copy = OpenAdditive(CopySceneFile(scene.path, "Copy"));
+            Assert.IsFalse(FindHolderReference(copy).HasGuid);
+            Assert.AreEqual(guid, FindHolderReference(scene).Guid);
+        }
+
+        /// <summary>
+        ///     The registry is created while the scene isn't saved, so it can only store the scene's asset GUID after the
+        ///     first save.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator CopyOfANewScene_ThatGotARegistryBeforeItsFirstSave_LosesEveryGuid()
+        {
+            Scene source = CreateScene("Source");
+            GameObject cube = CreateGameObject(source, "Cube");
+            Assert.IsTrue(EditorSceneManager.SaveScene(source));
+            GUID guid = SaveReferenceAsset("Reference", cube);
+            Assert.AreSame(cube, GuidManager.ResolveGuid(guid));
+            Scene created = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+            MoveToScene(cube, created);
+            yield return null;
+            Assert.IsNotNull(GuidRegistryUtility.FindRegistry(created));
+
+            Assert.IsTrue(EditorSceneManager.SaveScene(created, ScenePath("Created")));
+
+            Assert.IsFalse(created.isDirty);
+            Assert.AreEqual(cube, GetEntry(created, guid).target);
+            Scene copy = OpenAdditive(CopySceneFile(created.path, "Copy"));
+            CollectionAssert.IsEmpty(GuidRegistryUtility.FindRegistry(copy).entries);
+        }
+
+        [Test]
+        public void UndoAfterSaveAs_DoesntBringTheOriginalsReferencesBack()
+        {
+            Scene scene = CreateScene("Original");
+            var holder = CreateGameObject(scene, "Holder").AddComponent<GuidReferenceHolder>();
+            GameObject first = CreateGameObject(scene, "First");
+            GameObject second = CreateGameObject(scene, "Second");
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            Undo.ClearAll();
+            AssignReference(holder, "gameObjectRef", first);
+            Undo.IncrementCurrentGroup();
+            Undo.RecordObject(first.transform, "Move First");
+            first.transform.position = Vector3.one;
+            Undo.IncrementCurrentGroup();
+            AssignReference(holder, "gameObjectRef", second);
+            Undo.IncrementCurrentGroup();
+
+            SaveSceneAs(scene, "SavedAs");
+            for (int i = 0; i < 3; i++)
+            {
+                Undo.PerformUndo();
+                Assert.IsFalse(holder.gameObjectRef.HasGuid, $"undo {i + 1}");
+                CollectionAssert.IsEmpty(GuidRegistryUtility.FindRegistry(scene).entries);
+            }
+
+            Assert.AreEqual(Vector3.zero, first.transform.position, "The undo step of another change is gone.");
+        }
+
+        public enum MergeDestination { WithoutRegistry, WithRegistry, NeverSaved }
+
+        /// <summary>
+        ///     Unity reports no change when scenes are merged, and the registry of the merged scene is moved as well.
+        /// </summary>
+        [Test]
+        public void MergedScene_KeepsItsReferences([Values] MergeDestination kind)
+        {
+            Scene source = CreateScene("Source");
+            var holder = CreateGameObject(source, "Holder").AddComponent<GuidReferenceHolder>();
+            GameObject local = CreateGameObject(source, "Local");
+            GameObject external = CreateGameObject(source, "External");
+            Assert.IsTrue(EditorSceneManager.SaveScene(source));
+            GUID localGuid = AssignReference(holder, "gameObjectRef", local);
+            GUID externalGuid = SaveReferenceAsset("Reference", external);
+            Assert.AreSame(external, GuidManager.ResolveGuid(externalGuid));
+            Assert.IsTrue(EditorSceneManager.SaveScene(source));
+
+            Scene destination = kind == MergeDestination.NeverSaved
+                ? EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive)
+                : CreateScene("Destination", true);
+            GUID ownGuid = default;
+            if (kind == MergeDestination.WithRegistry)
+            {
+                GameObject own = CreateGameObject(destination, "Own");
+                Assert.IsTrue(EditorSceneManager.SaveScene(destination));
+                ownGuid = CreateGuid(own);
+            }
+
+            EditorSceneManager.MergeScenes(source, destination);
+            Assert.IsTrue(EditorSceneManager.SaveScene(destination, ScenePath("Destination")));
+            Scene reopened = SaveAndReopen(destination);
+
+            GuidRegistry registry = reopened.GetRootGameObjects().Select(root => root.GetComponent<GuidRegistry>()).Single(found => found);
+            Assert.AreEqual(AssetDatabase.AssetPathToGUID(reopened.path), registry.sceneGuid);
+            Assert.AreEqual(localGuid, FindHolderReference(reopened).Guid);
+            Assert.AreSame(FindRoot(reopened, "Local"), FindHolderReference(reopened).GameObject);
+            Assert.AreSame(FindRoot(reopened, "External"), GuidManager.ResolveGuid(externalGuid));
+            if (kind == MergeDestination.WithRegistry)
+            {
+                Assert.AreSame(FindRoot(reopened, "Own"), GuidManager.ResolveGuid(ownGuid));
+            }
+        }
+
+        /// <summary>
+        ///     The moved object has the same fileID as the target, because its scene is a copy. Unity then gives the target
+        ///     another fileID while it saves the scene, so the reference needs an entry in the saved file.
+        /// </summary>
+        [Test]
+        public void TargetWhoseFileIdChangesWhileSaving_KeepsItsReference([Values] bool saveTogether)
+        {
+            Scene scene = CreateScene("Scene");
+            GameObject cube = CreateGameObject(scene, "Cube");
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            Scene other = OpenAdditive(CopySceneFile(scene.path, "Other"));
+            GameObject moved = FindRoot(other, "Cube");
+            moved.name = "Moved";
+            GUID guid = SaveReferenceAsset("Reference", cube);
+            Assert.AreSame(cube, GuidManager.ResolveGuid(guid));
+
+            SceneManager.MoveGameObjectToScene(moved, scene);
+            EditorSceneManager.MarkAllScenesDirty();
+            Assert.IsTrue(saveTogether ? EditorSceneManager.SaveOpenScenes() : EditorSceneManager.SaveScene(scene));
+
+            Assert.IsFalse(scene.isDirty);
+            string path = scene.path;
+            CreateScene("Empty");
+            scene = OpenAdditive(path);
+            Assert.AreSame(FindRoot(scene, "Cube"), GuidManager.ResolveGuid(guid));
+            Assert.AreNotEqual(guid, SaveReferenceAsset("Second", FindRoot(scene, "Moved")));
+        }
     }
 }

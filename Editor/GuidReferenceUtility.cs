@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using UnityEditor;
 using UnityEngine;
@@ -43,6 +44,56 @@ namespace EmreeDev.UnityGuidReference.Editor
             CachedTarget.TryParseReferenceLine(GetCachedTarget(property), out CachedTarget target);
             string path = AssetDatabase.GUIDToAssetPath(target.Scene);
             return AssetDatabase.AssetPathExists(path) ? path : null;
+        }
+
+        /// <summary>
+        ///     Returns the label of a reference's field. For an element of a list, Unity uses the first text in it, which
+        ///     would be the GUID here.
+        /// </summary>
+        internal static string GetLabel(SerializedProperty property, string label)
+        {
+            string path = property.propertyPath;
+            return path.EndsWith("]", StringComparison.Ordinal) && GUID.TryParse(label, out GUID guid) && guid == GetGuid(property)
+                ? $"Element {path.Substring(path.LastIndexOf('[') + 1).TrimEnd(']')}"
+                : label;
+        }
+
+        /// <summary>
+        ///     Returns the path of the scene that the target is in now, or null if it isn't known. If the target was moved,
+        ///     the reference still stores its old scene, but the registry of the new one lists it.
+        /// </summary>
+        internal static string GetTargetScenePath(SerializedProperty property)
+        {
+            string stored = GetCachedScenePath(property);
+            string[] listing = GuidReferenceIndex.Existing?.FindScenesListing(GetGuid(property)) ?? Array.Empty<string>();
+            return listing.Length == 0 || listing.Contains(stored) ? stored : listing[0];
+        }
+
+        /// <summary>Returns the object that the reference points to, or null if it doesn't resolve.</summary>
+        internal static Object ResolveTarget(SerializedProperty property, Type targetType)
+        {
+            GUID guid = GetGuid(property);
+            Object resolved = guid == default ? null : GuidLookup.ResolveAs(guid, targetType, cachedTarget: GetCachedTarget(property));
+            return resolved ? resolved : null;
+        }
+
+        /// <summary>
+        ///     Returns the text, icon and tooltip that a field shows for a reference that doesn't resolve.
+        /// </summary>
+        internal static (string Text, string Icon, string Tooltip) DescribeUnresolvedTarget(SerializedProperty property)
+        {
+            string name = GetCachedName(property);
+            string target = string.IsNullOrEmpty(name) ? "Unknown object" : name;
+            string scenePath = GetTargetScenePath(property);
+            string sceneName = Path.GetFileNameWithoutExtension(scenePath);
+            if (scenePath != null && SceneManager.GetSceneByPath(scenePath).isLoaded)
+            {
+                return ($"{target} (missing)", "console.erroricon.sml",
+                    "This cross scene reference doesn't work, because its object was deleted or can't be found any more.");
+            }
+
+            return (scenePath == null ? $"{target} (missing)" : $"{target} (in {sceneName}, not loaded)", "console.warnicon.sml",
+                $"Open {sceneName ?? "its scene"} to resolve this cross scene reference.");
         }
 
         /// <summary>
@@ -127,6 +178,9 @@ namespace EmreeDev.UnityGuidReference.Editor
                 if (cleared > before)
                 {
                     serializedObject.ApplyModifiedPropertiesWithoutUndo();
+
+                    // After "Save As", an undo would otherwise bring back references to the original scene.
+                    Undo.ClearUndo(behaviour);
                 }
             }
 
@@ -221,7 +275,8 @@ namespace EmreeDev.UnityGuidReference.Editor
                 }
 
                 SerializedProperty reference = serializedObject.FindProperty(path.Substring(0, parentEnd));
-                if (reference is { propertyType: SerializedPropertyType.Generic } && reference.boxedValue is GuidReferenceBase)
+                if (reference is { propertyType: SerializedPropertyType.Generic or SerializedPropertyType.ManagedReference } &&
+                    reference.boxedValue is GuidReferenceBase)
                 {
                     yield return reference;
                 }

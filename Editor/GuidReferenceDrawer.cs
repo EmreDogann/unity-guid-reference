@@ -12,14 +12,108 @@ namespace EmreeDev.UnityGuidReference.Editor
 {
     /// <summary>
     ///     Draws every <see cref="GuidReferenceBase" /> field as a <see cref="GuidReferenceField" />, including fields
-    ///     in lists and fields of derived types.
+    ///     in lists and fields of derived types. Inspectors that use IMGUI get a simpler object field.
     /// </summary>
     [CustomPropertyDrawer(typeof(GuidReferenceBase), true)]
     internal sealed class GuidReferenceDrawer : PropertyDrawer
     {
+        private const string PickerPrefix = "ObjectSelector";
+        private const float PickerButtonWidth = 19;
+
+        // The object picker reports every object that is clicked in it, so the last one is kept here and assigned when
+        // the picker closes. All elements of a list share one drawer, so it also has to be known which one is picking.
+        private Object _picked;
+        private Object _pickingOwner;
+        private string _pickingPath;
+
         public override VisualElement CreatePropertyGUI(SerializedProperty property)
         {
-            return new GuidReferenceField(property, preferredLabel ?? property.displayName);
+            return new GuidReferenceField(property, GuidReferenceUtility.GetLabel(property, preferredLabel ?? property.displayName));
+        }
+
+        public override void OnGUI(Rect position, SerializedProperty property, GUIContent label)
+        {
+            Type targetType = GuidReferenceUtility.GetTargetType(property);
+            Object resolved = GuidReferenceUtility.ResolveTarget(property, targetType);
+            bool isPicking = _pickingPath == property.propertyPath && _pickingOwner == property.serializedObject.targetObject;
+            Event current = Event.current;
+            string command = current.type == EventType.ExecuteCommand ? current.commandName : string.Empty;
+            bool drawsUnresolved = current.type == EventType.Repaint && !resolved && !isPicking && !property.hasMultipleDifferentValues &&
+                                   GuidReferenceUtility.GetGuid(property) != default;
+
+            label.text = GuidReferenceUtility.GetLabel(property, label.text);
+            label = EditorGUI.BeginProperty(position, label, property);
+
+            // Without an ID, Unity draws the label together with the field, and DrawUnresolvedTarget hides most of the field.
+            Rect field = drawsUnresolved ? EditorGUI.PrefixLabel(position, -1, label) : EditorGUI.PrefixLabel(position, label);
+            using (new EditorGUI.IndentLevelScope(-EditorGUI.indentLevel))
+            {
+                EditorGUI.showMixedValue = property.hasMultipleDifferentValues;
+                EditorGUI.BeginChangeCheck();
+                Object selected = drawsUnresolved
+                    ? DrawUnresolvedTarget(field, property, targetType)
+                    : EditorGUI.ObjectField(field, isPicking ? _picked : resolved, targetType, true);
+                bool changed = EditorGUI.EndChangeCheck();
+                EditorGUI.showMixedValue = false;
+
+                if (command.StartsWith(PickerPrefix, StringComparison.Ordinal))
+                {
+                    HandlePicker(property, command, changed, selected, isPicking);
+                }
+                else if (changed)
+                {
+                    Assign(property, selected);
+                }
+            }
+
+            EditorGUI.EndProperty();
+        }
+
+        private void HandlePicker(SerializedProperty property, string command, bool changed, Object selected, bool isPicking)
+        {
+            if (changed)
+            {
+                _picked = selected;
+                _pickingOwner = property.serializedObject.targetObject;
+                _pickingPath = property.propertyPath;
+            }
+            else if (isPicking && command is "ObjectSelectorClosed" or "ObjectSelectorCanceled")
+            {
+                _pickingPath = null;
+                if (command == "ObjectSelectorClosed")
+                {
+                    Assign(property, _picked);
+                }
+            }
+        }
+
+        private static void Assign(SerializedProperty property, Object obj)
+        {
+            if (!GuidReferenceUtility.TryAssignTarget(property, obj, out string reason))
+            {
+                Debug.LogWarning($"[Cross Scene References] {reason}", obj);
+            }
+        }
+
+        /// <summary>
+        ///     Draws the saved name and scene instead of the field's own text, which is "None" for a null value. Only the
+        ///     picker button of Unity's field is visible.
+        /// </summary>
+        private static Object DrawUnresolvedTarget(Rect field, SerializedProperty property, Type targetType)
+        {
+            (string text, string icon, string tooltip) = GuidReferenceUtility.DescribeUnresolvedTarget(property);
+            using (new EditorGUIUtility.IconSizeScope(new Vector2(12, 12)))
+            using (new GUI.ClipScope(new Rect(field.x, field.y, field.width - PickerButtonWidth, field.height)))
+            {
+                var content = new GUIContent(text, EditorGUIUtility.IconContent(icon).image);
+                EditorStyles.objectField.Draw(new Rect(0, 0, field.width, field.height), content, false, false, false, false);
+            }
+
+            GUI.Label(field, new GUIContent(string.Empty, tooltip));
+            using (new GUI.ClipScope(new Rect(field.xMax - PickerButtonWidth, field.y, PickerButtonWidth, field.height)))
+            {
+                return EditorGUI.ObjectField(new Rect(PickerButtonWidth - field.width, 0, field.width, field.height), null, targetType, true);
+            }
         }
     }
 
@@ -35,7 +129,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         private const string DisplayIconClass = "unity-object-field-display__icon";
 
         /// <summary>
-        ///     This is the internal type of Unity's object picker window, which only exists while the picker is open.
+        ///     This is the internal type of Unity's object picker window, which usually only exists while the picker is
+        ///     open.
         /// </summary>
         [NoAutoStaticsCleanup]
         private static readonly Type PickerType = typeof(EditorWindow).Assembly.GetType("UnityEditor.ObjectSelector");
@@ -44,6 +139,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         private readonly string _path;
         private readonly HelpBox _help;
         private bool _refreshQueued;
+        private bool _handlesInput;
 
         // The object picker sets the field's value for every object that is clicked in it, so the last one is kept here
         // and assigned when the picker closes.
@@ -61,6 +157,9 @@ namespace EmreeDev.UnityGuidReference.Editor
             Field = new ObjectField(label) { objectType = TargetType, allowSceneObjects = true };
             Field.AddToClassList(ObjectField.alignedFieldUssClassName);
             Field.RegisterValueChangedCallback(OnValueChanged);
+            Field.RegisterCallback<DragPerformEvent>(OnInput, TrickleDown.TrickleDown);
+            Field.RegisterCallback<KeyDownEvent>(OnInput, TrickleDown.TrickleDown);
+            Field.RegisterCallback<ExecuteCommandEvent>(OnInput, TrickleDown.TrickleDown);
             Field.AddManipulator(new ContextualMenuManipulator(BuildContextMenu));
             Add(Field);
 
@@ -97,9 +196,20 @@ namespace EmreeDev.UnityGuidReference.Editor
             AssignToProperty(obj);
         }
 
+        /// <summary>
+        ///     Remembers for this update that the field handles a drop or a key, so that a change doesn't come from the
+        ///     picker.
+        /// </summary>
+        private void OnInput(EventBase evt)
+        {
+            _handlesInput = true;
+            schedule.Execute(() => _handlesInput = false);
+        }
+
         private void OnValueChanged(ChangeEvent<Object> evt)
         {
-            if (!IsPickerOpen())
+            // Another tool can leave a hidden picker behind, so a drop must not wait until there is none.
+            if (_handlesInput || !IsPickerOpen())
             {
                 AssignToProperty(evt.newValue);
                 return;
@@ -185,17 +295,14 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            GUID guid = GuidReferenceUtility.GetGuid(property);
-            Object resolved = guid == default
-                ? null
-                : GuidLookup.ResolveAs(guid, TargetType, cachedTarget: GuidReferenceUtility.GetCachedTarget(property));
+            Object resolved = GuidReferenceUtility.ResolveTarget(property, TargetType);
             Field.showMixedValue = property.hasMultipleDifferentValues;
-            Field.SetValueWithoutNotify(resolved ? resolved : null);
+            Field.SetValueWithoutNotify(resolved);
             Field.tooltip = null;
 
-            if (guid != default && !resolved && !property.hasMultipleDifferentValues)
+            if (GuidReferenceUtility.GetGuid(property) != default && !resolved && !property.hasMultipleDifferentValues)
             {
-                ShowUnresolvedTarget(property, guid);
+                ShowUnresolvedTarget(property);
             }
         }
 
@@ -203,15 +310,9 @@ namespace EmreeDev.UnityGuidReference.Editor
         ///     Writes the saved name and scene directly into the field's label, because the field shows "None" for a
         ///     null value.
         /// </summary>
-        private void ShowUnresolvedTarget(SerializedProperty property, GUID guid)
+        private void ShowUnresolvedTarget(SerializedProperty property)
         {
-            string name = GuidReferenceUtility.GetCachedName(property);
-            string scenePath = GuidReferenceUtility.GetCachedScenePath(property);
-            string sceneName = System.IO.Path.GetFileNameWithoutExtension(scenePath);
-            bool sceneLoaded = scenePath != null && SceneManager.GetSceneByPath(scenePath).isLoaded;
-            string target = string.IsNullOrEmpty(name) ? "Unknown object" : name;
-            string text = sceneLoaded || scenePath == null ? $"{target} (missing)" : $"{target} (in {sceneName}, not loaded)";
-
+            (string text, string iconName, string tooltip) = GuidReferenceUtility.DescribeUnresolvedTarget(property);
             if (Field.Q<Label>(className: DisplayLabelClass) is { } display)
             {
                 display.text = text;
@@ -219,12 +320,10 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             if (Field.Q<Image>(className: DisplayIconClass) is { } icon)
             {
-                icon.image = EditorGUIUtility.IconContent(sceneLoaded ? "console.erroricon.sml" : "console.warnicon.sml").image;
+                icon.image = EditorGUIUtility.IconContent(iconName).image;
             }
 
-            Field.tooltip = sceneLoaded
-                ? "This cross scene reference doesn't work, because its object was deleted or can't be found any more."
-                : $"Open {sceneName ?? "its scene"} to resolve this cross scene reference.";
+            Field.tooltip = tooltip;
         }
 
         private void BuildContextMenu(ContextualMenuPopulateEvent evt)
@@ -236,7 +335,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             GUID guid = GuidReferenceUtility.GetGuid(property);
-            string scenePath = GuidReferenceUtility.GetCachedScenePath(property);
+            string scenePath = GuidReferenceUtility.GetTargetScenePath(property);
             bool canOpen = guid != default && scenePath != null && !SceneManager.GetSceneByPath(scenePath).isLoaded &&
                            !EditorApplication.isPlaying;
             evt.menu.AppendAction("Open Scene Additively", _ => EditorSceneManager.OpenScene(scenePath, OpenSceneMode.Additive),

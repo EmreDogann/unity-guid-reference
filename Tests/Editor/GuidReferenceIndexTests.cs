@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
@@ -381,6 +382,34 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             File.Delete(CacheFile);
             Assert.IsNull(GuidReferenceIndex.LoadCache(CacheFile));
+        }
+
+        /// <summary>
+        ///     Another program can have the cache file open while Unity imports files. The new targets have to be known
+        ///     anyway, and the file is written later.
+        /// </summary>
+        [Test]
+        public void ImportWhileTheCacheIsLocked_UpdatesTheTargets()
+        {
+            const string cache = "Library/GuidReferenceIndex.bin";
+            GameObject cube = CreateGameObject(_targets, "Cube");
+            Assert.IsTrue(EditorSceneManager.SaveScene(_targets));
+            GUID guid = SaveReferenceAsset("Reference", cube);
+            string text = File.ReadAllText(AssetPath("Reference"));
+            AssetDatabase.DeleteAsset(AssetPath("Reference"));
+            ReferencedObjects.ClearAll();
+            Assert.IsNull(GuidManager.ResolveGuid(guid));
+
+            LogAssert.Expect(LogType.Warning, new Regex("Couldn't write 'Library/GuidReferenceIndex.bin'"));
+            using (new FileStream(cache, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                File.WriteAllText(AssetPath("Imported"), text);
+                AssetDatabase.ImportAsset(AssetPath("Imported"));
+            }
+
+            Assert.AreSame(cube, GuidManager.ResolveGuid(guid));
+            SaveReferenceAsset("Another", _targets.GetRootGameObjects()[0]);
+            Assert.IsTrue(GuidReferenceIndex.LoadCache(cache).Files.ContainsKey(AssetPath("Imported")), "The next import didn't write the file.");
         }
     }
 }

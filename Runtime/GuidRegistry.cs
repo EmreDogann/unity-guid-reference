@@ -58,9 +58,9 @@ namespace EmreeDev.UnityGuidReference
 #if UNITY_EDITOR
         private void OnEnable()
         {
-            // Player builds open their scenes in the Editor, and the registries in these scenes must not be added to
-            // the lookup.
-            if (!Application.isPlaying && !UnityEditor.BuildPipeline.isBuildingPlayer)
+            // Unity doesn't call Awake if Play Mode starts without reloading the scene. Player builds open their scenes in
+            // the Editor, and the registries in these scenes must not be added to the lookup.
+            if (Application.isPlaying ? !GuidLookup.HasRegistry(this) : !UnityEditor.BuildPipeline.isBuildingPlayer)
             {
                 AddToLookup();
             }

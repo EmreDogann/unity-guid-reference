@@ -24,6 +24,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static readonly List<GuidRegistry> Edited = new List<GuidRegistry>();
         private static int _editDepth;
 
+        private static bool _hasPlayModeLookup;
+
         static GuidRegistryUtility()
         {
             Undo.undoRedoEvent += (in UndoRedoInfo _) =>
@@ -32,17 +34,31 @@ namespace EmreeDev.UnityGuidReference.Editor
                 ReferencedObjects.UpdateFoundObjects();
             };
 
-            // The lookup is cleared before the Editor returns to Edit Mode, so that nothing from Play Mode is left in
-            // it.
+            // Scripts can still use their references while Play Mode stops, for example in OnDisable, so the lookup is
+            // cleared later.
             EditorApplication.playModeStateChanged += state =>
             {
                 if (state == PlayModeStateChange.ExitingPlayMode)
                 {
-                    GuidLookup.Reset();
+                    GuidLookup.ClearUnregisteredCallbacks();
+                    _hasPlayModeLookup = true;
+                }
+                else if (state == PlayModeStateChange.EnteredEditMode)
+                {
+                    ClearPlayModeLookup();
                 }
             };
 
             EditorSceneManager.sceneSaving += (scene, _) => OnSceneSaving(scene);
+
+            // Merging two scenes closes one of them, and Unity doesn't report the moved objects in any other way.
+            EditorSceneManager.sceneClosed += _ =>
+            {
+                if (IsEditing)
+                {
+                    MoveStrayEntries();
+                }
+            };
 
             // Unity reports here when objects were moved to another scene, became part of a prefab or were deleted, so
             // that their entries can be updated.
@@ -54,6 +70,19 @@ namespace EmreeDev.UnityGuidReference.Editor
         ///     Mode.
         /// </summary>
         internal static bool IsEditing => !Application.isPlaying && !EditorApplication.isPlayingOrWillChangePlaymode;
+
+        /// <summary>
+        ///     Clears what Play Mode has left in the lookup. This is called before the first registry of Edit Mode is
+        ///     added, or when Edit Mode has started.
+        /// </summary>
+        internal static void ClearPlayModeLookup()
+        {
+            if (_hasPlayModeLookup)
+            {
+                _hasPlayModeLookup = false;
+                GuidLookup.Reset();
+            }
+        }
 
         private static void ThrowIfNotEditing()
         {
@@ -170,6 +199,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                         {
                             moved = true;
                             AddChanged(parentArgs.entityId);
+                            ReferencedObjects.RememberIfMovedDuringScan(parentArgs.entityId, parentArgs.previousScene);
                         }
 
                         break;
@@ -246,6 +276,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             if (IsEditing)
             {
                 MoveStrayEntries();
+                ReferencedObjects.WaitForScanIfObjectsMoved();
                 ReferencedObjects.AddEntriesForChangedObjects();
             }
         }
@@ -257,6 +288,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static void MoveStrayEntries()
         {
             ThrowIfNotEditing();
+            GuidSceneRepair.AdoptMovedRegistries();
 
             // The registries are copied to a new list, because GetOrCreateRegistry can add one to the original.
             var sources = new List<GuidRegistry>(GuidLookup.Registries);

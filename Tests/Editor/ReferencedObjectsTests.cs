@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using EmreeDev.UnityGuidReference.Editor;
@@ -548,6 +549,96 @@ namespace EmreeDev.UnityGuidReference.Tests
             var inSameScene = CreateGameObject(_targets, "Holder").AddComponent<GuidReferenceHolder>();
             Assert.AreEqual(guid, AssignReference(inSameScene, "gameObjectRef", _cube));
             Assert.AreEqual(_cube, GetEntry(_targets, guid).target);
+        }
+
+        [Test]
+        public void TargetMovedRightAfterOpeningItsScene_StillResolves()
+        {
+            GUID guid = SaveReferenceAsset("Reference", _cube);
+            CreateScene("Destination");
+            Scene source = OpenAdditive(ScenePath("Targets"));
+            Scene destination = SceneManager.GetSceneByPath(ScenePath("Destination"));
+            SceneManager.MoveGameObjectToScene(FindRoot(source, "Cube"), destination);
+            EditorSceneManager.MarkAllScenesDirty();
+
+            destination = SaveAndReopen(destination);
+
+            Assert.AreSame(FindRoot(destination, "Cube"), GuidManager.ResolveGuid(guid));
+        }
+
+        [UnityTest]
+        public IEnumerator TargetMovedDuringTheScan_StillResolves([Values] bool saveBeforeTheScanEnds)
+        {
+            GUID guid = SaveReferenceAsset("Reference", _cube);
+            Scene destination = CreateScene("Destination", true);
+            ReferencedObjects.ClearAll();
+
+            // A scan with 0 threads doesn't read anything until something waits for it.
+            GuidReferenceIndex.StartBackgroundScan(0);
+            MoveToScene(_cube, destination);
+            yield return null;
+            Assert.IsNotNull(GuidReferenceIndex.BackgroundScan, "The move waited for the scan.");
+            if (!saveBeforeTheScanEnds)
+            {
+                Assert.IsNotNull(GuidReferenceIndex.Current);
+                yield return null;
+                yield return null;
+                Assert.AreEqual(_cube, GetEntry(destination, guid).target);
+            }
+
+            EditorSceneManager.MarkAllScenesDirty();
+            destination = SaveAndReopen(destination);
+            Assert.AreSame(FindRoot(destination, "Cube"), GuidManager.ResolveGuid(guid));
+        }
+
+        /// <summary>
+        ///     The first reference still stores the scene that the object was moved out of, and no registry lists the
+        ///     object any more.
+        /// </summary>
+        [Test]
+        public void ReferenceWithAnOldTarget_ResolvesLikeANewerOne()
+        {
+            GUID guid = AssignAndSave("gameObjectRef", _cube);
+            Scene destination = CreateScene("Destination", true);
+            SceneManager.MoveGameObjectToScene(_cube, destination);
+            EditorSceneManager.MarkAllScenesDirty();
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            _holder.array = new[] { new GuidReference() };
+            Assert.AreEqual(guid, AssignAndSave("array.Array.data[0]", _cube));
+            GuidRegistryRemover.RemoveAll(new List<string>());
+
+            Scene owner = SaveAndReopen(_owner);
+
+            var holder = FindRoot(owner, "Holder").GetComponent<GuidReferenceHolder>();
+            GameObject cube = FindRoot(SceneManager.GetSceneByPath(ScenePath("Destination")), "Cube");
+            Assert.AreSame(cube, holder.gameObjectRef.GameObject);
+            Assert.AreSame(cube, holder.array[0].GameObject);
+        }
+
+        /// <summary>
+        ///     A saved file and an unsaved reference have the same target, and then the file is deleted. The target of a
+        ///     reference that was cleared again must still be forgotten.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator TargetOfAnUnsavedReference_IsKept_AfterASavedOneIsDeleted([Values] bool clearReference)
+        {
+            SaveReferenceAsset("Saved", _cube);
+            GUID guid = AssignReference(_holder, "gameObjectRef", _cube);
+            EditorSceneManager.MarkSceneDirty(_owner);
+            if (clearReference)
+            {
+                AssignReference(_holder, "gameObjectRef", null);
+            }
+
+            AssetDatabase.DeleteAsset(AssetPath("Saved"));
+            yield return null;
+            yield return null;
+
+            Assert.AreEqual(!clearReference, ReferencedObjects.IsReferenced(guid));
+            Scene destination = CreateScene("Destination", true);
+            MoveToScene(_cube, destination);
+            yield return null;
+            Assert.AreEqual(!clearReference, (bool)GuidRegistryUtility.FindRegistry(destination));
         }
     }
 }

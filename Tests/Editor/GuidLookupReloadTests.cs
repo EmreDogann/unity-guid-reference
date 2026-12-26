@@ -577,8 +577,9 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(serializedObject.FindProperty("reference"), target, out string reason), reason);
             }
 
-            // The references are in the same scene as their targets, so assigning them has added entries.
-            Object.DestroyImmediate(GuidRegistryUtility.FindRegistry(scene).gameObject);
+            // The references are in the same scene as their targets, so assigning them has added entries. Saving would add
+            // them again if the registry was removed in another way.
+            GuidRegistryRemover.RemoveAll(new List<string>());
             Assert.IsTrue(EditorSceneManager.SaveScene(scene));
             return asker.reference;
         }
@@ -807,6 +808,96 @@ namespace EmreeDev.UnityGuidReference.Tests
         private static string GetSavedState(string name)
         {
             return SessionState.GetString(Key + name, "");
+        }
+
+        /// <summary>
+        ///     The target is listed in the registry of its scene, which Unity doesn't load again if only the objects'
+        ///     state is kept.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator PlayMode_WithoutAnyReload_ResolvesRegisteredObjects()
+        {
+            if (GetSavedState("stage") == "")
+            {
+                SessionState.SetString(Key + "guid", SetUpScene().ToString());
+                Scene edited = SceneManager.GetActiveScene();
+                var holder = new GameObject("Asker").AddComponent<AwakeReference>();
+                using (var serializedObject = new SerializedObject(holder))
+                {
+                    Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(serializedObject.FindProperty("reference"),
+                        FindRootOrNull(edited, "Cube"), out string reason), reason);
+                }
+
+                Assert.IsTrue(EditorSceneManager.SaveScene(edited));
+                SetPlayModeOptions(EnterPlayModeOptions.DisableDomainReload | EnterPlayModeOptions.DisableSceneReload);
+                SessionState.SetString(Key + "stage", "registered");
+                yield return new EnterPlayMode();
+            }
+
+            yield return null;
+            RunAndSaveFailure(() =>
+            {
+                Scene scene = SceneManager.GetSceneByPath(ScenePath);
+                GameObject cube = FindRootOrNull(scene, "Cube");
+                Assert.AreEqual(1, GuidLookup.Registries.Count);
+                Assert.AreSame(cube, GuidManager.ResolveGuid(GuidTestFixture.ParseGuid(GetSavedState("guid"))));
+                Assert.AreSame(cube, FindRootOrNull(scene, "Asker").GetComponent<AwakeReference>().Resolved, "The target didn't resolve in Awake.");
+            });
+            yield return new ExitPlayMode();
+
+            string failure = GetSavedState("failure");
+            CleanUp();
+            Assert.IsEmpty(failure);
+        }
+
+        /// <summary>
+        ///     Unity destroys the root objects one after another when Play Mode stops, in no fixed order, so a reference
+        ///     has to resolve for as long as its target exists.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator PlayMode_ReferencesResolve_UntilTheirTargetsAreDestroyed([Values] bool withRegistry, [Values] bool isChild)
+        {
+            if (GetSavedState("stage") == "")
+            {
+                SetUpScene();
+                Scene scene = SceneManager.GetActiveScene();
+                var holder = new GameObject("Holder").AddComponent<StopReference>();
+                GameObject target = FindRootOrNull(scene, "Cube");
+                target.transform.SetParent(isChild ? holder.transform : null);
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+                holder.direct = target;
+                using (var serializedObject = new SerializedObject(holder))
+                {
+                    Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(serializedObject.FindProperty("reference"), target, out string reason), reason);
+                }
+
+                if (!withRegistry)
+                {
+                    GuidRegistryRemover.RemoveAll(new List<string>());
+                }
+
+                Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+                SetPlayModeOptions(EnterPlayModeOptions.DisableDomainReload);
+                SessionState.SetString(Key + "stage", "stop");
+                StopReference.Results.Clear();
+                yield return new EnterPlayMode();
+            }
+
+            yield return null;
+            yield return new ExitPlayMode();
+            List<string> results = StopReference.Results.ToList();
+            int count = GuidLookup.Count;
+            CleanUp();
+
+            CollectionAssert.AreEqual(new[] { "OnApplicationQuit", "OnDisable", "OnDestroy" }, results.Select(result => result.Split(' ')[0]));
+            Assert.AreEqual("OnApplicationQuit True True", results[0]);
+            Assert.IsTrue(results.TrueForAll(result => result.EndsWith("True True") || result.EndsWith("False False")), string.Join(", ", results));
+            if (isChild)
+            {
+                Assert.AreEqual("OnDisable True True", results[1]);
+            }
+
+            Assert.AreEqual(withRegistry ? 1 : 0, count, "Play Mode left something in the lookup.");
         }
     }
 }

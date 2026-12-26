@@ -1,10 +1,13 @@
 using System;
 using System.Collections;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEditor.UIElements;
@@ -23,6 +26,9 @@ namespace EmreeDev.UnityGuidReference.Tests
     /// </summary>
     public class GuidReferenceTests : GuidTestFixture
     {
+        [NoAutoStaticsCleanup]
+        private static readonly Type PickerType = typeof(EditorWindow).Assembly.GetType("UnityEditor.ObjectSelector");
+
         private Scene _owner;
         private Scene _targets;
         private GuidReferenceHolder _holder;
@@ -230,9 +236,9 @@ namespace EmreeDev.UnityGuidReference.Tests
                 Assert.IsNull(field.ErrorMessage);
 
                 CloseScene(_targets);
-                yield return null;
-                yield return null;
 
+                // The field refreshes with a UI Toolkit timer, which can take longer in an Editor in the background.
+                yield return WaitUntilOrTimeout(() => ReferenceEquals(field.Field.value, null));
                 Assert.IsNull(field.Field.value);
                 StringAssert.Contains("Cube (in Targets, not loaded)", field.Field.Q<Label>(className: "unity-object-field-display__label").text);
             }
@@ -282,12 +288,15 @@ namespace EmreeDev.UnityGuidReference.Tests
             // These two nodes refer to each other, which makes a cycle.
             holder.node = new NestedReferenceHolder.Node { reference = New(), next = new NestedReferenceHolder.Node { reference = New() } };
             holder.node.next.next = holder.node;
+            holder.managed.Add(New());
             EditorSceneManager.MarkSceneDirty(_owner);
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
 
-            Scene copy = EditorSceneManager.OpenScene(CopySceneFile(_owner.path, "OwnerCopy"), OpenSceneMode.Single);
+            string copyPath = CopySceneFile(_owner.path, "OwnerCopy");
+            // The file also has the text of the unrelated field and the registry entry.
+            Assert.AreEqual(8 + 2, Regex.Matches(File.ReadAllText(copyPath), $"guid: {guid}\\b").Count, "The references weren't saved.");
+            Scene copy = EditorSceneManager.OpenScene(copyPath, OpenSceneMode.Single);
             holder = FindRoot(copy, "Nested").GetComponent<NestedReferenceHolder>();
-            Assert.IsTrue(holder.node.next.reference.HasGuid, "The references weren't saved.");
             yield return null;
             yield return null;
 
@@ -297,6 +306,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsFalse(holder.nestedList[0].reference.HasGuid, "list of nested classes");
             Assert.IsFalse(holder.node.reference.HasGuid, "managed reference");
             Assert.IsFalse(holder.node.next.reference.HasGuid, "managed reference in a managed reference");
+            Assert.IsFalse(holder.managed[0].HasGuid, "GUID reference as a managed reference");
             Assert.AreEqual(guid.ToString(), holder.guid, "A string that isn't a reference was cleared.");
         }
 
@@ -341,6 +351,174 @@ namespace EmreeDev.UnityGuidReference.Tests
             }
         }
 
+        /// <summary>
+        ///     A tool that asks for the picked object while no picker is open leaves a hidden picker behind.
+        /// </summary>
+        [UnityTest]
+        public IEnumerator Field_AssignsADroppedObject_AlsoIfAHiddenPickerExists([Values] bool hasHiddenPicker)
+        {
+            List<GuidReferenceField> fields = null;
+            yield return ShowInspector(found => fields = found);
+            try
+            {
+                if (hasHiddenPicker)
+                {
+                    EditorGUIUtility.GetObjectPickerObject();
+                }
+
+                ObjectField field = fields.Single(f => f.Path == "gameObjectRef").Field;
+                VisualElement display = field.Q(className: ObjectField.objectUssClassName);
+                DragAndDrop.PrepareStartDrag();
+                DragAndDrop.objectReferences = new Object[] { _cube };
+                using (DragPerformEvent drop = DragPerformEvent.GetPooled())
+                {
+                    drop.target = display;
+                    display.SendEvent(drop);
+                }
+
+                yield return null;
+                Assert.AreSame(_cube, _holder.gameObjectRef.GameObject);
+            }
+            finally
+            {
+                DragAndDrop.PrepareStartDrag();
+                foreach (Object picker in Resources.FindObjectsOfTypeAll(PickerType))
+                {
+                    Object.DestroyImmediate(picker);
+                }
+
+                CloseWindows();
+            }
+        }
+
+        [Test]
+        public void ListElement_ShowsItsNumberAsLabel()
+        {
+            _holder.array = new[] { new GuidReference(), new GuidReference() };
+            AssignReference(_holder, "array.Array.data[1]", _cube);
+            SerializedProperty property = FindHolderProperty("array.Array.data[1]");
+
+            Assert.AreEqual("Element 1", GuidReferenceUtility.GetLabel(property, property.displayName));
+            Assert.AreEqual("Door", GuidReferenceUtility.GetLabel(property, "Door"));
+        }
+
+        /// <summary>Shows one property like an Inspector that uses IMGUI, and returns where the field was drawn.</summary>
+        private GuidReferenceTestWindow ShowImguiField(string path, Action<Rect> drawn)
+        {
+            SerializedProperty property = FindHolderProperty(path);
+            var window = ScriptableObject.CreateInstance<GuidReferenceTestWindow>();
+            window.position = new Rect(100, 100, 400, 200);
+            window.Show();
+            window.rootVisualElement.Add(new IMGUIContainer(() =>
+            {
+                property.serializedObject.Update();
+                EditorGUILayout.PropertyField(property);
+                if (Event.current.type == EventType.Repaint)
+                {
+                    drawn(GUILayoutUtility.GetLastRect());
+                }
+
+                property.serializedObject.ApplyModifiedProperties();
+            }));
+            return window;
+        }
+
+        [UnityTest]
+        public IEnumerator ImguiField_AssignsADroppedObject([Values("gameObjectRef", "colliderRef")] string path)
+        {
+            Rect rect = default;
+            GuidReferenceTestWindow window = ShowImguiField(path, drawn => rect = drawn);
+            try
+            {
+                yield return WaitUntilOrTimeout(() => rect.width > 100);
+                DragAndDrop.PrepareStartDrag();
+                DragAndDrop.objectReferences = new Object[] { _cube };
+                foreach (EventType type in new[] { EventType.DragUpdated, EventType.DragPerform })
+                {
+                    window.SendEvent(new Event { type = type, mousePosition = GetWindowPosition(window, new Vector2(rect.xMax - 60, rect.center.y)) });
+                }
+
+                yield return null;
+                Assert.IsTrue(path == "gameObjectRef" ? _holder.gameObjectRef.GameObject == _cube : _holder.colliderRef.Component == _collider);
+            }
+            finally
+            {
+                DragAndDrop.PrepareStartDrag();
+                CloseWindows();
+            }
+        }
+
+        [UnityTest]
+        public IEnumerator ImguiField_OnlyAssignsTheLastPickedObject([Values] bool cancel)
+        {
+            GameObject first = CreateGameObject(_owner, "First");
+            GameObject last = CreateGameObject(_owner, "Last");
+            Assert.IsTrue(EditorSceneManager.SaveScene(_owner));
+            Rect rect = default;
+            GuidReferenceTestWindow window = ShowImguiField("gameObjectRef", drawn => rect = drawn);
+            try
+            {
+                yield return WaitUntilOrTimeout(() => rect.width > 100);
+                Vector2 button = GetWindowPosition(window, new Vector2(rect.xMax - 8, rect.center.y));
+                window.SendEvent(new Event { type = EventType.MouseDown, mousePosition = button, clickCount = 1 });
+                Assert.IsNotEmpty(Resources.FindObjectsOfTypeAll(PickerType), "The picker didn't open.");
+                foreach (GameObject picked in new[] { first, last })
+                {
+                    PickerType.GetMethod("SetSelection", BindingFlags.Static | BindingFlags.Public)!.Invoke(null, new object[] { picked.GetEntityId() });
+                    Assert.IsFalse(_holder.gameObjectRef.HasGuid, "Browsing the picker assigned an object.");
+                }
+
+                foreach (Object picker in Resources.FindObjectsOfTypeAll(PickerType))
+                {
+                    if (cancel)
+                    {
+                        // The picker always ends this method with an ExitGUIException.
+                        MethodInfo cancelPicker = PickerType.GetMethod("Cancel", BindingFlags.Instance | BindingFlags.NonPublic);
+                        Assert.Throws<TargetInvocationException>(() => cancelPicker!.Invoke(picker, null));
+                    }
+                    else
+                    {
+                        ((EditorWindow)picker).Close();
+                    }
+                }
+
+                yield return null;
+                Assert.AreSame(cancel ? null : last, _holder.gameObjectRef.GameObject);
+                Assert.IsFalse(GuidUtility.TryGetMainGuid(first, out _), "An object that was only browsed got an entry.");
+            }
+            finally
+            {
+                ClosePicker();
+                CloseWindows();
+            }
+        }
+
+        private static Vector2 GetWindowPosition(EditorWindow window, Vector2 position)
+        {
+            return window.rootVisualElement.Q<IMGUIContainer>().LocalToWorld(position);
+        }
+
+        /// <summary>The reference still stores the scene that its target was moved out of.</summary>
+        [UnityTest]
+        public IEnumerator UnresolvedReference_NamesTheSceneThatItsTargetWasMovedTo([Values] bool isOldSceneOpen)
+        {
+            SerializedProperty property = FindHolderProperty("gameObjectRef");
+            Assert.IsTrue(GuidReferenceUtility.TryAssignTarget(property, _cube, out string reason), reason);
+            Scene destination = CreateScene("Destination", true);
+            MoveToScene(_cube, destination);
+            yield return null;
+            EditorSceneManager.MarkAllScenesDirty();
+            Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
+            CloseScene(destination);
+            if (!isOldSceneOpen)
+            {
+                CloseScene(_targets);
+            }
+
+            Assert.AreEqual(ScenePath("Destination"), GuidReferenceUtility.GetTargetScenePath(property));
+            Assert.AreEqual("Cube (in Destination, not loaded)", GuidReferenceUtility.DescribeUnresolvedTarget(property).Text);
+        }
+
         private static void ShowPicker(ObjectField field)
         {
             typeof(ObjectField).GetMethod("ShowObjectSelector", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(field, null);
@@ -348,7 +526,7 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         private static void ClosePicker()
         {
-            foreach (Object picker in Resources.FindObjectsOfTypeAll(typeof(EditorWindow).Assembly.GetType("UnityEditor.ObjectSelector")))
+            foreach (Object picker in Resources.FindObjectsOfTypeAll(PickerType))
             {
                 ((EditorWindow)picker).Close();
             }

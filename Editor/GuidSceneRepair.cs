@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
@@ -24,6 +25,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static readonly Dictionary<Scene, HashSet<string>> OpenedCopies = new Dictionary<Scene, HashSet<string>>();
         private static readonly List<GuidRegistry> FoldedRegistries = new List<GuidRegistry>();
         private static readonly EditorDeferred DeferredFinish = new EditorDeferred(FinishOpenedScenes);
+
+        private static bool _isSavingAgain;
 
         static GuidSceneRepair()
         {
@@ -52,6 +55,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return true;
             }
 
+            GuidRegistryUtility.ClearPlayModeLookup();
             if (lostGuids != null)
             {
                 if (OpenedCopies.TryGetValue(scene, out HashSet<string> earlier))
@@ -71,16 +75,46 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return true;
             }
 
-            using (GuidRegistryUtility.BeginEdit(first, recordUndo: false))
-            {
-                first.entries.AddRange(registry.entries);
-                RepairMergedEntries(first);
-            }
-
-            registry.entries = new List<GuidRegistry.Entry>();
+            MoveAllEntries(registry, first);
             FoldedRegistries.Add(registry);
             DeferredFinish.Request();
             return false;
+        }
+
+        private static void MoveAllEntries(GuidRegistry source, GuidRegistry destination)
+        {
+            using (GuidRegistryUtility.BeginEdit(destination, recordUndo: false))
+            {
+                destination.entries.AddRange(source.entries);
+                RepairMergedEntries(destination);
+            }
+
+            source.entries = new List<GuidRegistry.Entry>();
+        }
+
+        /// <summary>
+        ///     Updates the registries that were moved to another scene, for example by merging two scenes. Their new scene
+        ///     would otherwise look like a copy, so its references would be cleared.
+        /// </summary>
+        internal static void AdoptMovedRegistries()
+        {
+            foreach (GuidRegistry registry in GuidLookup.Registries.ToArray())
+            {
+                Scene scene = registry.gameObject.scene;
+                string sceneGuid = AssetDatabase.AssetPathToGUID(scene.path);
+                if (!IsFromAnotherScene(registry, sceneGuid))
+                {
+                    continue;
+                }
+
+                registry.sceneGuid = sceneGuid;
+                GuidRegistry other = GuidLookup.Registries.FirstOrDefault(known => known != registry && known.gameObject.scene == scene);
+                if (other)
+                {
+                    MoveAllEntries(registry, other);
+                    Object.DestroyImmediate(registry.gameObject);
+                }
+            }
         }
 
         /// <summary>Finishes the repairs that had to wait until the opened scenes were loaded.</summary>
@@ -123,7 +157,7 @@ namespace EmreeDev.UnityGuidReference.Editor
 
         private static void OnSceneSaved(Scene scene)
         {
-            if (!GuidRegistryUtility.IsEditing)
+            if (!GuidRegistryUtility.IsEditing || _isSavingAgain)
             {
                 return;
             }
@@ -131,6 +165,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             // A scene that was saved with "Save As" is a copy as well. This can only be detected after saving, because
             // the new file has no asset GUID before that.
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
+            bool isNewScene = registry && string.IsNullOrEmpty(registry.sceneGuid);
             if (registry && StoreSceneGuid(registry))
             {
                 HashSet<string> lostGuids;
@@ -139,15 +174,89 @@ namespace EmreeDev.UnityGuidReference.Editor
                     lostGuids = ClearEntries(registry);
                 }
 
+                // An undo would otherwise bring back entries that belong to the original scene.
+                Undo.ClearUndo(registry);
                 ClearReferencesAndSaveCopy(scene, lostGuids);
+                return;
+            }
+
+            // While saving, Unity gives an object another fileID if an object that was moved into the scene has the same
+            // one.
+            ReferencedObjects.AddEntriesForChangedObjects();
+
+            // The file of a new scene doesn't have the scene's asset GUID yet, so a copy of it couldn't be detected.
+            if (AddEntriesMissingInFile(scene) || isNewScene)
+            {
+                _isSavingAgain = true;
+                try
+                {
+                    EditorSceneManager.MarkSceneDirty(scene);
+                    EditorSceneManager.SaveScene(scene);
+                }
+                finally
+                {
+                    _isSavingAgain = false;
+                }
             }
         }
 
         /// <summary>
-        ///     Warns if objects in the opened scene share a GUID with each other or with objects in another scene.
+        ///     Adds entries for targets of references within the scene that weren't assigned there, for example because the
+        ///     script with the reference was moved from another scene. A copy of the scene would otherwise keep these
+        ///     references.
+        /// </summary>
+        /// <returns>Whether the registry has an entry that the scene file doesn't have.</returns>
+        private static bool AddEntriesMissingInFile(Scene scene)
+        {
+            if (GuidRegistryRemover.HasRemovedRegistry(scene))
+            {
+                return false;
+            }
+
+            // If several scenes are saved together, Unity only imports them afterwards, so the index doesn't have the new
+            // file yet.
+            FileGuids file;
+            try
+            {
+                file = GuidFileReader.ReadGuids(FileUtil.GetPhysicalPath(scene.path));
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                return false;
+            }
+
+            GUID sceneGuid = AssetDatabase.GUIDFromAssetPath(scene.path);
+            HashSet<GUID> registered = file.Registered.ToHashSet();
+            CachedTarget[] targets = file.References.Where(target => target.Scene == sceneGuid && !registered.Contains(target.Guid)).ToArray();
+            List<(GUID Guid, Object Target)> missing = ReferencedObjects.FindUnlistedTargets(scene, targets);
+            GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
+            if (missing.Count > 0)
+            {
+                registry = registry ? registry : GuidRegistryUtility.CreateRegistryWithoutUndo(scene);
+                using GuidRegistryUtility.EditScope scope = GuidRegistryUtility.BeginEdit(registry, recordUndo: false);
+                foreach ((GUID guid, Object target) in missing)
+                {
+                    GuidRegistryUtility.AddEntry(registry, guid, target);
+                }
+            }
+
+            return registry && registry.entries.Exists(entry => entry.target && GUID.TryParse(entry.guid, out GUID guid) && !registered.Contains(guid));
+        }
+
+        /// <summary>
+        ///     Clears the references of an opened copy, and warns if objects in the opened scene share a GUID with each
+        ///     other or with objects in another scene.
         /// </summary>
         private static void OnSceneOpened(Scene opened)
         {
+            // The copy is saved on the next Editor update, but a script can save and close it before that.
+            if (OpenedCopies.TryGetValue(opened, out HashSet<string> lostGuids))
+            {
+                GuidReferenceUtility.ClearReferencesInScene(opened, lostGuids);
+                lostGuids.Clear();
+                EditorSceneManager.MarkSceneDirty(opened);
+            }
+
             foreach (GuidRegistry registry in GuidLookup.Registries)
             {
                 WarnAboutGuidsSharedWithOpenedScene(registry, opened);

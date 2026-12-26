@@ -56,6 +56,10 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static readonly Func<Object, ulong> GetFileIdHint = (Func<Object, ulong>)Delegate.CreateDelegate(
             typeof(Func<Object, ulong>), typeof(Unsupported), "GetFileIDHint", false, false);
 
+        // These GameObjects were moved while the background scan was still running, so it wasn't known yet whether they are
+        // referenced. The GUID is the asset GUID of the scene that they were moved from.
+        private static readonly List<(GameObject Object, GUID PreviousScene)> MovedDuringScan = new List<(GameObject, GUID)>();
+
         private static readonly EditorDeferred DeferredSearch = new EditorDeferred(SearchOpenScenes);
 
         private static bool _savedAs;
@@ -67,7 +71,13 @@ namespace EmreeDev.UnityGuidReference.Editor
             GuidLookup.EditorHasUntrackedScene = () => CanSearch && TryGetUntrackedScene(out _);
             GuidReferenceBase.EditorDescribeTarget = GuidReferenceUtility.DescribeTarget;
 
-            EditorSceneManager.sceneOpened += (_, _) => OnOpenScenesChanged();
+            EditorSceneManager.sceneOpened += (scene, _) =>
+            {
+                OnOpenScenesChanged();
+
+                // A script can move objects out of the scene before the next Editor update.
+                SearchLoadedScene(scene);
+            };
             EditorSceneManager.sceneClosed += _ => OnOpenScenesChanged();
 
             // Unity only sends these two events in Play Mode.
@@ -88,7 +98,11 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 if (_savedAs)
                 {
-                    ClearFoundObjects();
+                    _savedAs = false;
+                    Found.Remove(scene.handle);
+                    FoundBeforeReload.Remove(scene.handle);
+                    GuidLookup.NotifyTargetsChanged();
+                    SearchLoadedScene(scene);
                 }
                 else
                 {
@@ -132,6 +146,8 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
+            // Merging two scenes closes one of them after its objects were moved to the other one.
+            AddEntriesForChangedObjects();
             foreach (FoundObjects closed in Found.Values.Where(found => !found.Scene.isLoaded).ToArray())
             {
                 Found.Remove(closed.Scene.handle);
@@ -216,9 +232,10 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static void ClearSavedTargets()
         {
-            foreach (string line in TargetsByLine.Where(pair => pair.Value.IsSaved).Select(pair => pair.Key).ToArray())
+            // In Edit Mode, BuildTargetTables does this, because an unsaved reference can still use one of the targets.
+            if (!GuidRegistryUtility.IsEditing)
             {
-                TargetsByLine.Remove(line);
+                RemoveTargets(TargetsByLine.Where(pair => pair.Value.IsSaved));
             }
 
             _targetsByGuid = null;
@@ -228,9 +245,16 @@ namespace EmreeDev.UnityGuidReference.Editor
             RequestSearch();
         }
 
+        private static void RemoveTargets(IEnumerable<KeyValuePair<string, (CachedTarget Target, bool IsSaved)>> targets)
+        {
+            foreach (string line in targets.Select(pair => pair.Key).ToArray())
+            {
+                TargetsByLine.Remove(line);
+            }
+        }
+
         /// <summary>
-        ///     Forgets the objects of the open scenes, for example because Play Mode has replaced them or because "Save As"
-        ///     has given their scene another asset GUID.
+        ///     Forgets the objects of the open scenes, for example because Play Mode has replaced them.
         /// </summary>
         internal static void ClearFoundObjects()
         {
@@ -244,6 +268,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static void ClearAll()
         {
             TargetsByLine.Clear();
+            MovedDuringScan.Clear();
             ClearFoundObjects();
         }
 
@@ -307,10 +332,59 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
+            if (MovedDuringScan.Count > 0)
+            {
+                AddEntriesForChangedObjects();
+            }
+
             for (int i = 0; i < SceneManager.sceneCount; i++)
             {
                 SearchLoadedScene(SceneManager.GetSceneAt(i));
             }
+        }
+
+        internal static void RememberIfMovedDuringScan(EntityId moved, Scene previousScene)
+        {
+            if (GuidReferenceIndex.BackgroundScan != null && EditorUtility.EntityIdToObject(moved) is GameObject go)
+            {
+                MovedDuringScan.Add((go, AssetDatabase.GUIDFromAssetPath(previousScene.path)));
+            }
+        }
+
+        /// <summary>
+        ///     Waits for the background scan if objects were moved while it was running. This is needed before a scene is
+        ///     saved, because the moved objects can get another fileID then.
+        /// </summary>
+        internal static void WaitForScanIfObjectsMoved()
+        {
+            if (MovedDuringScan.Count > 0)
+            {
+                _ = GuidReferenceIndex.Current;
+            }
+        }
+
+        /// <summary>
+        ///     Finds the referenced objects that were moved during the background scan, and forgets the moved GameObjects.
+        /// </summary>
+        private static IEnumerable<(GUID Guid, Object Target, Scene Scene)> TakeTargetsMovedDuringScan()
+        {
+            BuildTargetTables();
+            var moved = new List<(GUID, Object, Scene)>();
+            foreach ((GameObject go, GUID previousScene) in MovedDuringScan)
+            {
+                if (!go || !_targetsByScene.TryGetValue(previousScene, out Dictionary<TargetKey, List<CachedTarget>> targets))
+                {
+                    continue;
+                }
+
+                foreach (KeyValuePair<TargetKey, Object> pair in FindObjects(go.scene, targets.Keys.ToHashSet(), new[] { (go, true) }))
+                {
+                    moved.AddRange(targets[pair.Key].Select(target => (target.Guid, pair.Value, go.scene)));
+                }
+            }
+
+            MovedDuringScan.Clear();
+            return moved;
         }
 
         /// <summary>
@@ -342,7 +416,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 foreach (KeyValuePair<TargetKey, Object> pair in found.Objects)
                 {
                     (ulong fileId, _) = pair.Key;
-                    if (!SceneObjects.TryGetScene(pair.Value, out Scene scene) ||
+                    if (!SceneObjects.TryGetScene(pair.Value, out Scene scene) || !scene.isLoaded ||
                         (scene == found.Scene ? GetFileId(pair.Value, false) == fileId : EditorSceneManager.IsPreviewScene(scene)))
                     {
                         continue;
@@ -354,6 +428,11 @@ namespace EmreeDev.UnityGuidReference.Editor
                         changed.AddRange(targets.Select(target => (target.Guid, pair.Value, scene)));
                     }
                 }
+            }
+
+            if (MovedDuringScan.Count > 0 && GuidReferenceIndex.BackgroundScan == null)
+            {
+                changed.AddRange(TakeTargetsMovedDuringScan());
             }
 
             using GuidRegistryUtility.EditScope scope = GuidRegistryUtility.BeginEdit();
@@ -381,20 +460,21 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             TrackNewScenes();
-            if (isStored)
+            if (isStored && FindObject(stored) is { } storedObject)
             {
-                Object obj = FindObject(stored);
-                if (obj && isNew)
+                if (isNew)
                 {
                     // An earlier lookup without this line may have found nothing, so other references have to look up
                     // their target again.
                     GuidLookup.NotifyTargetsChanged();
                 }
 
-                return obj;
+                return storedObject;
             }
 
-            BuildTargetTables();
+            // If the target was moved, another reference may know its new scene. Most targets that aren't found are in a
+            // closed scene, so this only waits for the background scan if the reference stores no target.
+            BuildTargetTables(waitForScan: !isStored);
             if (_targetsByGuid.TryGetValue(guid, out List<CachedTarget> targets))
             {
                 // This can't be a foreach loop, because a search can run callbacks that add a target to the list.
@@ -431,6 +511,38 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             GuidLookup.NotifyTargetsChanged();
+        }
+
+        /// <summary>
+        ///     Finds the targets that are in the scene and that no registry lists yet. The index doesn't need to have these
+        ///     targets.
+        /// </summary>
+        internal static List<(GUID Guid, Object Target)> FindUnlistedTargets(Scene scene, CachedTarget[] targets)
+        {
+            var unlisted = new List<(GUID, Object)>();
+            if (targets.Length == 0)
+            {
+                return unlisted;
+            }
+
+            // All targets are added first, so that the scene is only searched once.
+            TrackNewScenes();
+            BuildTargetTables(waitForScan: false);
+            foreach (CachedTarget target in targets)
+            {
+                AddTargetToTables(target);
+            }
+
+            foreach (CachedTarget target in targets)
+            {
+                if (!(GuidLookup.TryResolveRegistered(target.Guid, out Object listed) && listed) && FindObject(target) is { } obj &&
+                    SceneObjects.TryGetScene(obj, out Scene current) && current == scene)
+                {
+                    unlisted.Add((target.Guid, obj));
+                }
+            }
+
+            return unlisted;
         }
 
         /// <summary>
@@ -803,9 +915,29 @@ namespace EmreeDev.UnityGuidReference.Editor
                 AddTargetToTables(target);
             }
 
-            foreach ((string line, (CachedTarget target, _)) in TargetsByLine.ToArray())
+            if (withIndex && GuidRegistryUtility.IsEditing)
             {
-                TargetsByLine[line] = (target, !AddTargetToTables(target) && withIndex);
+                RemoveUnusedTargets();
+            }
+
+            foreach ((string line, (CachedTarget target, bool wasSaved)) in TargetsByLine.ToArray())
+            {
+                bool isNew = AddTargetToTables(target);
+                TargetsByLine[line] = (target, withIndex ? !isNew : wasSaved);
+            }
+        }
+
+        /// <summary>
+        ///     Forgets the targets that saved files no longer have, unless a reference that isn't saved yet uses them.
+        /// </summary>
+        private static void RemoveUnusedTargets()
+        {
+            KeyValuePair<string, (CachedTarget Target, bool IsSaved)>[] dropped = TargetsByLine.Where(pair => pair.Value.IsSaved &&
+                !(_targetsByGuid.TryGetValue(pair.Value.Target.Guid, out List<CachedTarget> saved) && saved.Contains(pair.Value.Target))).ToArray();
+            if (dropped.Length > 0)
+            {
+                HashSet<GUID> used = GuidReferenceUtility.FindUsedGuids(dropped.Select(pair => pair.Value.Target.Guid).ToHashSet());
+                RemoveTargets(dropped.Where(pair => !used.Contains(pair.Value.Target.Guid)));
             }
         }
 

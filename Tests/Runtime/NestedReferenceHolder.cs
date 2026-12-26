@@ -21,6 +21,10 @@ namespace EmreeDev.UnityGuidReference.Tests
         [SerializeReference]
         public Node node;
 
+        /// <summary>Here, the references themselves are managed references.</summary>
+        [SerializeReference]
+        public List<GuidReferenceBase> managed = new List<GuidReferenceBase>();
+
         [Serializable]
         public class Nested
         {

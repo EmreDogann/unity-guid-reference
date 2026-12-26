@@ -16,6 +16,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     {
         private const string Title = "Remove All Registries";
         private const string MenuPath = "Tools/Cross Scene References/" + Title + "...";
+        private const string RemovedKey = "GuidRegistryRemover.";
 
         /// <summary>
         ///     This is the asset GUID of GuidRegistry.cs. Every scene file with a registry depends on this script, even
@@ -101,6 +102,15 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
+        /// <summary>
+        ///     Checks whether the scene's registry was removed since the scene was opened, so that saving the scene doesn't
+        ///     create it again.
+        /// </summary>
+        internal static bool HasRemovedRegistry(Scene scene)
+        {
+            return SessionState.GetBool(RemovedKey + scene.handle, false) && !GuidRegistryUtility.FindRegistry(scene);
+        }
+
         private static int RemoveFromOpenScenes()
         {
             int count = 0;
@@ -112,6 +122,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                     Undo.DestroyObjectImmediate(registry.gameObject);
                 }
 
+                SessionState.SetBool(RemovedKey + scene.handle, true);
                 count += registries.Count > 0 ? 1 : 0;
             }
 
@@ -137,6 +148,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 Object.DestroyImmediate(registry.gameObject);
             }
 
+            SessionState.SetBool(RemovedKey + scene.handle, true);
             bool saved = EditorSceneManager.SaveScene(scene);
             EditorSceneManager.CloseScene(scene, !isListed);
             return saved;
