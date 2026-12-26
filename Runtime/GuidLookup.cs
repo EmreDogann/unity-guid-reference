@@ -194,7 +194,7 @@ namespace EmreeDev.UnityGuidReference
                 string sceneName = registry.gameObject.scene.name;
                 SceneObjects.TryGetScene(holder, out Scene holderScene);
                 Debug.LogWarning(
-                    $"[GuidRegistry] {shared} GUID(s) in scene '{sceneName}' are already registered by '{holderScene.name}'. " +
+                    $"[Cross Scene References] {shared} reference target(s) in scene '{sceneName}' are already registered by '{holderScene.name}'. " +
                     $"Did you load the scene twice? References to them resolve to the objects in '{holderScene.name}' while it's loaded.",
                     registry);
             }
@@ -531,7 +531,7 @@ namespace EmreeDev.UnityGuidReference
             if (invalidCount > 0)
             {
                 Debug.LogWarning(
-                    $"[GuidRegistry] {invalidCount} entries in scene '{registry.gameObject.scene.name}' hold no valid GUID and were skipped.",
+                    $"[Cross Scene References] Skipped {invalidCount} invalid entries in scene '{registry.gameObject.scene.name}'.",
                     registry);
             }
         }

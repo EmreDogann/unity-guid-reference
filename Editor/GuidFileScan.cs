@@ -116,7 +116,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 while (!Task.WaitAll(threads, millisecondsBeforeProgressBar))
                 {
                     isShown = true;
-                    EditorUtility.DisplayProgressBar("GUID References", "Looking for references in the project's files", Progress);
+                    EditorUtility.DisplayProgressBar("Cross Scene References", "Looking for references in the project's files", Progress);
                 }
             }
             finally
@@ -184,7 +184,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                             return;
                         }
 
-                        Debug.LogWarning($"[GuidReference] Couldn't read '{_path}', so new references in it may not resolve: {exception.Message}");
+                        Debug.LogWarning($"[Cross Scene References] Couldn't read '{_path}', so new references in it may not resolve: {exception.Message}");
                     }
                 }
             }

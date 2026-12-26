@@ -50,7 +50,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// </summary>
         internal static bool TryAssignTarget(SerializedProperty property, Object obj, out string reason)
         {
-            using (new UndoGroup("Assign GUID Reference"))
+            using (new UndoGroup("Assign Cross Scene Reference"))
             {
                 SerializedObject owner = property.serializedObject;
                 if (!obj)

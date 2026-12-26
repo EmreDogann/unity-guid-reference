@@ -79,7 +79,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             registry.entries.Add(new GuidRegistry.Entry { guid = "not a guid", target = go });
             registry.entries.Add(new GuidRegistry.Entry());
 
-            LogAssert.Expect(LogType.Warning, new Regex(@"Removed 2 entries from scene 'TestScene'"));
+            LogAssert.Expect(LogType.Warning, new Regex(@"Removed 2 invalid entries from scene 'TestScene'"));
             Assert.AreEqual(2, GuidSceneRepair.RepairMergedEntries(registry));
 
             CollectionAssert.AreEqual(new[] { guid.ToString() }, registry.entries.Select(e => e.guid));
@@ -149,7 +149,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             AssetDatabase.ImportAsset(path, ImportAssetOptions.ForceSynchronousImport);
 
             LogAssert.Expect(LogType.Warning, new Regex(
-                @"1 GUID\(s\) in scene 'TestScene' are already registered by 'TestScene'[\s\S]*'(First|Second)' has the GUID of '(First|Second)' in 'TestScene'"));
+                @"1 reference target\(s\) in scene 'TestScene' are already registered by 'TestScene'[\s\S]*'(First|Second)' shares its references with '(First|Second)' in 'TestScene'"));
             scene = EditorSceneManager.OpenScene(path, OpenSceneMode.Single);
 
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);

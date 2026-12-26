@@ -209,7 +209,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(EditorSceneManager.SaveOpenScenes());
             string secondPath = second.path;
             CloseScene(second);
-            LogAssert.Expect(LogType.Warning, new Regex(@"2 GUID\(s\) in scene 'Second' are already registered by 'First'"));
+            LogAssert.Expect(LogType.Warning, new Regex(@"2 reference target\(s\) in scene 'Second' are already registered by 'First'"));
             second = OpenAdditive(secondPath);
             LogAssert.NoUnexpectedReceived();
             secondRegistry = GuidRegistryUtility.FindRegistry(second);
@@ -251,7 +251,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.IsTrue(EditorSceneManager.CloseScene(first, false));
             Assert.AreEqual(inSecond, GuidManager.ResolveGuid(GuidA));
 
-            LogAssert.Expect(LogType.Warning, new Regex(@"1 GUID\(s\) in scene 'Second' are already registered by 'First'"));
+            LogAssert.Expect(LogType.Warning, new Regex(@"1 reference target\(s\) in scene 'Second' are already registered by 'First'"));
             first = OpenAdditive(firstPath);
             LogAssert.NoUnexpectedReceived();
             Assert.AreEqual(FindRoot(first, "InFirst"), GuidManager.ResolveGuid(GuidA));

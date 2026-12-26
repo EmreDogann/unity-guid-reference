@@ -110,7 +110,7 @@ namespace EmreeDev.UnityGuidReference
         {
             if (guid == default)
             {
-                throw new ArgumentException("The GUID is empty.", nameof(guid));
+                throw new ArgumentException("The value is empty.", nameof(guid));
             }
 
             Object guidTarget = GetGuidTargetOrThrow(target);
@@ -159,7 +159,7 @@ namespace EmreeDev.UnityGuidReference
             if (!Application.isPlaying)
             {
                 throw new InvalidOperationException(
-                    "GUIDs can be registered and unregistered from code only in Play Mode and in players.");
+                    "Targets of cross scene references can be registered and unregistered from code only in Play Mode and in players.");
             }
         }
 
@@ -172,12 +172,12 @@ namespace EmreeDev.UnityGuidReference
 
             if (!SceneObjects.TryGetGuidTarget(target, out Object guidTarget, out GameObject go))
             {
-                throw new ArgumentException("Only live GameObjects and components can have GUIDs.", nameof(target));
+                throw new ArgumentException("Cross scene references can only point to live GameObjects and components.", nameof(target));
             }
 
             if (!go.scene.IsValid())
             {
-                throw new ArgumentException("Only objects in a scene can have GUIDs, not assets.", nameof(target));
+                throw new ArgumentException("Cross scene references can't point to assets, only to objects in scenes.", nameof(target));
             }
 
             return guidTarget;

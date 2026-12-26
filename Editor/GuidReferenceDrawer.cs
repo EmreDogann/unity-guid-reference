@@ -189,7 +189,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 : GuidLookup.ResolveAs(guid, TargetType, cachedTarget: GuidReferenceUtility.GetCachedTarget(property));
             Field.showMixedValue = property.hasMultipleDifferentValues;
             Field.SetValueWithoutNotify(resolved ? resolved : null);
-            Field.tooltip = guid == default ? null : $"GUID {guid}";
+            Field.tooltip = null;
 
             if (guid != default && !resolved && !property.hasMultipleDifferentValues)
             {
@@ -207,7 +207,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             string scenePath = GuidReferenceUtility.GetCachedScenePath(property);
             string sceneName = System.IO.Path.GetFileNameWithoutExtension(scenePath);
             bool sceneLoaded = scenePath != null && SceneManager.GetSceneByPath(scenePath).isLoaded;
-            string target = string.IsNullOrEmpty(name) ? guid.ToString() : name;
+            string target = string.IsNullOrEmpty(name) ? "Unknown object" : name;
             string text = sceneLoaded || scenePath == null ? $"{target} (missing)" : $"{target} (in {sceneName}, not loaded)";
 
             if (Field.Q<Label>(className: DisplayLabelClass) is { } display)
@@ -221,8 +221,8 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             Field.tooltip = sceneLoaded
-                ? $"GUID {guid} doesn't resolve: its object was deleted or lost its GUID."
-                : $"GUID {guid}. Open {sceneName ?? "its scene"} to resolve it.";
+                ? "This cross scene reference doesn't work, because its object was deleted or can't be found any more."
+                : $"Open {sceneName ?? "its scene"} to resolve this cross scene reference.";
         }
 
         private void BuildContextMenu(ContextualMenuPopulateEvent evt)

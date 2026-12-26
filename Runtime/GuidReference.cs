@@ -147,7 +147,7 @@ namespace EmreeDev.UnityGuidReference
 
             return GuidLookup.TryGetMainGuid(target, out GUID main)
                 ? main
-                : throw new ArgumentException($"'{target.name}' has no GUID.", nameof(target));
+                : throw new ArgumentException($"'{target.name}' isn't registered as a target of cross scene references.", nameof(target));
         }
     }
 

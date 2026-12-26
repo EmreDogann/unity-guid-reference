@@ -9,7 +9,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     /// </summary>
     internal static class GuidDeleteWarning
     {
-        internal const string Title = "GUIDs orphaned";
+        internal const string Title = "Cross scene references may break";
 
         /// <summary>
         ///     Replaces the dialog in tests. It gets the number of orphaned GUIDs, and returns true to undo the
@@ -26,8 +26,8 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal static string GetOrphanedMessage(int count)
         {
             return count == 1
-                ? "1 GUID is now orphaned. References to it won't resolve."
-                : $"{count} GUIDs are now orphaned. References to them won't resolve.";
+                ? "1 deleted object may still be used by cross scene references. They won't work any more."
+                : $"{count} deleted objects may still be used by cross scene references. They won't work any more.";
         }
 
         /// <summary>
@@ -68,7 +68,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
             else
             {
-                Debug.Log("[GuidRegistry] The delete wasn't undone, because it's no longer the last action. Use Edit > Undo History.");
+                Debug.Log("[Cross Scene References] The delete wasn't undone, because it's no longer the last action. Use Edit > Undo History.");
             }
         }
 

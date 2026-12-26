@@ -14,8 +14,8 @@ namespace EmreeDev.UnityGuidReference.Editor
     {
         internal const string IssueId = "UGR0001";
 
-        private static readonly Descriptor Issue = new Descriptor(IssueId, "GUID reference to a missing object", Areas.Quality,
-            "A <b>GuidReference</b> points to an object that no longer exists, so it always returns null. The object or its scene was deleted.",
+        private static readonly Descriptor Issue = new Descriptor(IssueId, "Cross scene reference to a missing object", Areas.Quality,
+            "A <b>cross scene reference</b> points to an object that no longer exists, so it always returns null. The object or its scene was deleted.",
             "Assign another object to the reference, or clear it.")
         {
             MessageFormat = "'{0}' no longer exists, but '{1}' still references it in '{2}'",

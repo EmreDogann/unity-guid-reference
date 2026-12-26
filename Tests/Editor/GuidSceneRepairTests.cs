@@ -48,7 +48,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             AddOrphanEntry(GuidRegistryUtility.FindRegistry(original), ParseGuid("60000000000000000000000000000001"));
             Assert.IsTrue(EditorSceneManager.SaveScene(original));
 
-            LogAssert.Expect(LogType.Log, new Regex(@"Cleared 4 GUID\(s\) from '.*B\.unity'"));
+            LogAssert.Expect(LogType.Log, new Regex(@"Cleared 4 reference target\(s\) from '.*B\.unity'"));
             Scene copy = OpenAdditive(CopySceneFile(original.path, "B"));
 
             GameObject cube = FindRoot(copy, "Cube");
@@ -192,7 +192,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
             registry.sceneGuid = "70000000000000000000000000000001";
 
-            LogAssert.Expect(LogType.Log, new Regex(@"Cleared 2 GUID\(s\) from '.*A\.unity'"));
+            LogAssert.Expect(LogType.Log, new Regex(@"Cleared 2 reference target\(s\) from '.*A\.unity'"));
             new GuidSceneRepair.SceneProcessor().OnProcessScene(scene, default);
 
             CollectionAssert.IsEmpty(registry.entries);

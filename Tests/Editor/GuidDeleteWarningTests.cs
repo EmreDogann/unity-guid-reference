@@ -30,10 +30,10 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         [Test]
-        public void Message_CountsGuids()
+        public void Message_CountsDeletedObjects()
         {
-            Assert.AreEqual("1 GUID is now orphaned. References to it won't resolve.", GuidDeleteWarning.GetOrphanedMessage(1));
-            Assert.AreEqual("3 GUIDs are now orphaned. References to them won't resolve.", GuidDeleteWarning.GetOrphanedMessage(3));
+            Assert.AreEqual("1 deleted object may still be used by cross scene references. They won't work any more.", GuidDeleteWarning.GetOrphanedMessage(1));
+            Assert.AreEqual("3 deleted objects may still be used by cross scene references. They won't work any more.", GuidDeleteWarning.GetOrphanedMessage(3));
         }
 
         [UnityTest]

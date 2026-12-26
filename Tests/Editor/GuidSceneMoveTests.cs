@@ -205,7 +205,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             MoveToScene(freed, second);
             MoveToScene(blocked, second);
             LogAssert.Expect(LogType.Warning,
-                new Regex("'Blocked' moved to scene 'Second', where 'Holder' already has its GUID .* delete the other one, then save"));
+                new Regex("'Blocked' moved to scene 'Second', where 'Holder' is already the target of the same references.* delete the other one, then save"));
             yield return null;
 
             Assert.AreEqual(2, secondRegistry.entries.Count, "The orphan wasn't replaced.");

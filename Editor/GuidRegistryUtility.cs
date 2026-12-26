@@ -279,8 +279,8 @@ namespace EmreeDev.UnityGuidReference.Editor
             {
                 Object holder = destination.entries.Find(other => other.guid == entry.guid && other.target).target;
                 Debug.LogWarning(
-                    $"[GuidRegistry] '{GetHierarchyLabel(entry.target)}' moved to scene '{scene.name}', where '{GetHierarchyLabel(holder)}' already has " +
-                    $"its GUID {entry.guid}. To keep the GUID on the moved object, delete the other one, then save.", entry.target);
+                    $"[Cross Scene References] '{GetHierarchyLabel(entry.target)}' moved to scene '{scene.name}', where '{GetHierarchyLabel(holder)}' is " +
+                    "already the target of the same references. To keep them on the moved object, delete the other one, then save.", entry.target);
                 return;
             }
 
@@ -337,13 +337,13 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             registry = CreateRegistryWithoutUndo(scene);
-            Undo.RegisterCreatedObjectUndo(registry.gameObject, "Create GUID Registry");
+            Undo.RegisterCreatedObjectUndo(registry.gameObject, "Edit Cross Scene References");
 
             // Registering the new object ended Undo's recording of the registries in open edit scopes. They can still
             // change, so they have to be recorded again.
             foreach (GuidRegistry edited in Edited)
             {
-                Undo.RecordObject(edited, "Edit GUIDs");
+                Undo.RecordObject(edited, "Edit Cross Scene References");
             }
 
             return registry;
@@ -374,7 +374,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 ThrowIfNotEditing();
                 if (recordUndo)
                 {
-                    Undo.RecordObject(registry, "Edit GUIDs");
+                    Undo.RecordObject(registry, "Edit Cross Scene References");
                 }
 
                 Edited.Add(registry);

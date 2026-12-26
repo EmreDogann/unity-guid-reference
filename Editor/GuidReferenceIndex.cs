@@ -109,7 +109,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             _current = null;
             BackgroundScan = CreateProjectScan();
             BackgroundScan.EnsureThreadCount(threads);
-            _progressId = Progress.Start("Looking for GUID references", "Reading the project's files");
+            _progressId = Progress.Start("Looking for cross scene references", "Reading the project's files");
             EditorApplication.update += PollBackgroundScan;
         }
 

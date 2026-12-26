@@ -94,7 +94,7 @@ namespace EmreeDev.UnityGuidReference.Tests
             yield return LoadTestScene();
             Scene first = TestScene;
 
-            LogAssert.Expect(LogType.Warning, new Regex(@"5 GUID\(s\) .* already registered .* load the scene twice"));
+            LogAssert.Expect(LogType.Warning, new Regex(@"5 reference target\(s\) .* already registered .* load the scene twice"));
             yield return LoadTestScene();
             Scene second = TestScene;
             LogAssert.NoUnexpectedReceived();

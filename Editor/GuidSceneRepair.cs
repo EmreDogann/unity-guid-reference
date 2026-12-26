@@ -173,7 +173,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 {
                     winner ??= holderScene.name;
                     context ??= entry.target;
-                    pairs.Add($"'{GuidRegistryUtility.GetHierarchyLabel(entry.target)}' has the GUID of '{GuidRegistryUtility.GetHierarchyLabel(holder)}' in '{holderScene.name}'");
+                    pairs.Add($"'{GuidRegistryUtility.GetHierarchyLabel(entry.target)}' shares its references with '{GuidRegistryUtility.GetHierarchyLabel(holder)}' in '{holderScene.name}'");
                 }
             }
 
@@ -184,8 +184,8 @@ namespace EmreeDev.UnityGuidReference.Editor
 
             string more = pairs.Count > maxNamed ? $"\n\u2026 and {pairs.Count - maxNamed} more" : "";
             Debug.LogWarning(
-                $"[GuidRegistry] {pairs.Count} GUID(s) in scene '{scene.name}' are already registered by '{winner}', whose objects keep " +
-                $"them. If you delete one of the two objects, the other has the GUID:\n{string.Join("\n", pairs.Take(maxNamed))}{more}", context);
+                $"[Cross Scene References] {pairs.Count} reference target(s) in scene '{scene.name}' are already registered by '{winner}', whose objects " +
+                $"keep the references. If you delete one of the two objects, the references point to the other one:\n{string.Join("\n", pairs.Take(maxNamed))}{more}", context);
         }
 
         /// <summary>
@@ -230,8 +230,8 @@ namespace EmreeDev.UnityGuidReference.Editor
             registry.entries = new List<GuidRegistry.Entry>();
             if (guids.Count > 0)
             {
-                Debug.Log($"[GuidRegistry] Cleared {guids.Count} GUID(s) from '{registry.gameObject.scene.path}', because it's a copy of the scene " +
-                          "they were created in.");
+                Debug.Log($"[Cross Scene References] Cleared {guids.Count} reference target(s) from '{registry.gameObject.scene.path}', because " +
+                          "it's a copy of the scene they belong to.");
             }
 
             return guids;
@@ -248,8 +248,7 @@ namespace EmreeDev.UnityGuidReference.Editor
             int invalid = entries.RemoveAll(entry => !GUID.TryParse(entry.guid, out _));
             if (invalid > 0)
             {
-                Debug.LogWarning($"[GuidRegistry] Removed {invalid} entries from scene '{registry.gameObject.scene.name}', because " +
-                                 "their text isn't a GUID.", registry);
+                Debug.LogWarning($"[Cross Scene References] Removed {invalid} invalid entries from scene '{registry.gameObject.scene.name}'.", registry);
             }
 
             bool sorted = true;

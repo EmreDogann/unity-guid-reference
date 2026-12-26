@@ -248,7 +248,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     /// <summary>Describes a broken reference with text, because its scene is closed again after the search.</summary>
     internal readonly struct BrokenReference
     {
-        /// <summary>This is the name that the target had, or its GUID if the name isn't known.</summary>
+        /// <summary>This is the name that the target had, or a placeholder if the name isn't known.</summary>
         internal readonly string TargetName;
 
         internal readonly string HolderName;
@@ -264,7 +264,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         internal BrokenReference(SerializedProperty reference, Object holder)
         {
             string name = GuidReferenceUtility.GetCachedName(reference);
-            TargetName = string.IsNullOrEmpty(name) ? GuidReferenceUtility.GetGuid(reference).ToString() : name;
+            TargetName = string.IsNullOrEmpty(name) ? "Unknown object" : name;
             HolderName = holder is Component ? GuidRegistryUtility.GetHierarchyLabel(holder) : holder.name;
             PropertyPath = reference.propertyPath;
             HolderId = GetHolderId(holder);

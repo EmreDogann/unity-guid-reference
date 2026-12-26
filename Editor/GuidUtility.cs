@@ -12,14 +12,14 @@ namespace EmreeDev.UnityGuidReference.Editor
     /// </summary>
     internal static class GuidUtility
     {
-        internal const string UnsupportedMessage = "Only GameObjects and components can have GUIDs.";
-        internal const string AssetMessage = "Assets can't have GUIDs. Only scene objects can.";
-        internal const string PrefabStageMessage = "Objects in Prefab Mode can't have GUIDs. Create them on the prefab's instances in scenes.";
-        internal const string RegistryMessage = "The GUID registry can't have a GUID.";
-        internal const string DontSaveMessage = "This object isn't saved with its scene (uses HideFlags.DontSaveInEditor), so it can't have a GUID.";
-        internal const string UntitledSceneMessage = "Save the scene to create GUIDs.";
+        internal const string UnsupportedMessage = "Cross scene references can only point to GameObjects and components.";
+        internal const string AssetMessage = "Cross scene references can't point to assets, only to objects in scenes.";
+        internal const string PrefabStageMessage = "Cross scene references can't point to objects in Prefab Mode. Use the prefab's instances in scenes.";
+        internal const string RegistryMessage = "This object stores the scene's cross scene reference data, so it can't be referenced itself.";
+        internal const string DontSaveMessage = "This object isn't saved with its scene (uses HideFlags.DontSaveInEditor), so cross scene references can't point to it.";
+        internal const string UntitledSceneMessage = "Save the scene first, so that cross scene references can point to its objects.";
         internal const string NoIdentityMessage = "This object has no stable identity yet. Save the scene and try again.";
-        internal const string PlayModeMessage = "GUIDs can't be created while playing.";
+        internal const string PlayModeMessage = "New cross scene references can't be created while playing.";
 
         /// <summary>
         ///     Checks whether the object is of a kind that can have a GUID at all.
@@ -141,7 +141,7 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return;
             }
 
-            using (new UndoGroup("Create GUID"))
+            using (new UndoGroup("Edit Cross Scene References"))
             {
                 GuidRegistryUtility.AddEntry(GuidRegistryUtility.GetOrCreateRegistry(go.scene), guid, target);
             }
