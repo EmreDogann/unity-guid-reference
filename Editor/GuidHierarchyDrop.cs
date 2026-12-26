@@ -1,5 +1,6 @@
 using System.Collections.Generic;
 using System.Linq;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -13,6 +14,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     ///     <see cref="GuidRegistryUtility.MoveStrayEntries" /> is about to move.
     /// </summary>
     [InitializeOnLoad]
+    [NoAutoStaticsCleanup]
     internal static class GuidHierarchyDrop
     {
         private static readonly EditorDeferred DeferredCheck = new EditorDeferred(CheckScenes);

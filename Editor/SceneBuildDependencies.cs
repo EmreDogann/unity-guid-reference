@@ -1,15 +1,19 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.Build;
-using UnityEditor.Build.Reporting;
 using UnityEditor.Experimental;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using GUID = UnityEngine.GUID;
 using Object = UnityEngine.Object;
+#if HAS_SCRIPTABLE_BUILD_PIPELINE
+using UnityEditor.Build.Pipeline;
+using UnityEditor.Build.Pipeline.Interfaces;
+#endif
 
 namespace EmreeDev.UnityGuidReference.Editor
 {
@@ -19,6 +23,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     ///     when these change.
     /// </summary>
     [InitializeOnLoad]
+    [NoAutoStaticsCleanup]
     internal static class SceneBuildDependencies
     {
         /// <summary>
@@ -324,27 +329,24 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
         }
 
+#if HAS_SCRIPTABLE_BUILD_PIPELINE
         /// <summary>
-        ///     Handles Addressables builds. Addressables has no callback for the start of a build, but it creates an
-        ///     instance of this class at that point.
+        ///     Handles Addressables builds and all other builds that use the Scriptable Build Pipeline. Its first
+        ///     callback runs right before it reads the scenes.
         /// </summary>
-        [BuildCallbackVersion(GuidSceneRepair.SceneProcessor.Version)]
-        private sealed class AddressablesBuildHook : IProcessSceneWithReport
+        [InitializeOnLoadMethod]
+        private static void RegisterContentBuildCallback()
         {
-            public AddressablesBuildHook()
+            Func<IBuildParameters, IBuildResults, ReturnCode> prepare = (_, _) =>
             {
-                // Unity also creates an instance in Play Mode and for other builds, where this isn't needed.
-                if (GuidRegistryUtility.IsEditing && !BuildPipeline.isBuildingPlayer)
-                {
-                    PrepareForBuild();
-                }
-            }
+                PrepareForBuild();
+                return ReturnCode.Success;
+            };
 
-            public int callbackOrder => 0;
-
-            public void OnProcessScene(Scene scene, BuildReport report)
-            {
-            }
+            // The build only sees the result of the last callback, so this one must not come after the project's own.
+            BuildCallbacks callbacks = ContentPipeline.BuildCallbacks;
+            callbacks.PostScriptsCallbacks = prepare + callbacks.PostScriptsCallbacks;
         }
+#endif
     }
 }

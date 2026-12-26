@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEngine;
 using GUID = UnityEngine.GUID;
@@ -10,6 +11,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     /// <summary>
     ///     Warns when objects or components that references still need are deleted, and offers to undo the deletion.
     /// </summary>
+    [NoAutoStaticsCleanup]
     internal static class GuidDeleteWarning
     {
         internal const string Title = "Deleted objects are still referenced";

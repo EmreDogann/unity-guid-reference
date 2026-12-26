@@ -2,6 +2,7 @@ using System.Collections.Generic;
 using System.Linq;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -20,9 +21,11 @@ namespace EmreeDev.UnityGuidReference.Tests
         protected const string TempFolder = "Assets/__GuidTests";
 
         /// <summary>Contains the number of deleted objects for each warning that was shown during the test.</summary>
+        [NoAutoStaticsCleanup]
         protected static readonly List<int> DeleteWarnings = new List<int>();
 
         /// <summary>Set this to true to undo the deletion when the warning is shown.</summary>
+        [NoAutoStaticsCleanup]
         protected static bool UndoOnDeleteWarning;
 
         [SetUp]

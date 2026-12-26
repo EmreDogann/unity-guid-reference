@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.Build.Content;
 using UnityEditor.SceneManagement;
@@ -16,6 +17,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     ///     repairs wait for the next Editor update.
     /// </summary>
     [InitializeOnLoad]
+    [NoAutoStaticsCleanup]
     internal static class GuidSceneRepair
     {
         // These are the GUIDs that each copied scene has lost, and whose references still have to be cleared.

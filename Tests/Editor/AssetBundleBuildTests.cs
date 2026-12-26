@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.Build.Content;
 using UnityEditor.SceneManagement;
@@ -21,6 +22,7 @@ namespace EmreeDev.UnityGuidReference.Tests
     {
         private const string BuildFolder = "Temp/AssetBundleBuildTests";
 
+        [NoAutoStaticsCleanup]
         private static List<string> _processed;
 
         private Scene _targets;

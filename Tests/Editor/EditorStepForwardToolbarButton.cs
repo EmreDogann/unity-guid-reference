@@ -1,7 +1,9 @@
-﻿using UnityEditor;
+﻿using Unity.Scripting.LifecycleManagement;
+using UnityEditor;
 using UnityEditor.Toolbars;
 using UnityEngine;
 
+[NoAutoStaticsCleanup]
 public class EditorStepForwardToolbarButton : MonoBehaviour
 {
     private const string kElementPath = "Test Runner/Step Forward";

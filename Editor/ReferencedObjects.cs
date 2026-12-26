@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.InteropServices;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -20,6 +21,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     ///     its targets, and after that only the objects that Unity reports as changed are checked.
     /// </summary>
     [InitializeOnLoad]
+    [NoAutoStaticsCleanup]
     internal static class ReferencedObjects
     {
         private const string SessionKey = "GuidReferencedObjects.";

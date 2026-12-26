@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEngine;
 using GUID = UnityEngine.GUID;
@@ -13,6 +14,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     ///     Lists the GUID references and registry entries in all files of the project. It is updated whenever Unity
     ///     imports files, and is cached in the Library folder.
     /// </summary>
+    [NoAutoStaticsCleanup]
     internal sealed class GuidReferenceIndex
     {
         private const string CachePath = "Library/GuidReferenceIndex.bin";
@@ -257,7 +259,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static T[] ReadArray<T>(BinaryReader reader) where T : struct
         {
             var items = new T[reader.ReadInt32()];
-            Span<byte> bytes = MemoryMarshal.AsBytes<T>(items);
+            Span<byte> bytes = MemoryMarshal.AsBytes(items.AsSpan());
             return reader.Read(bytes) == bytes.Length ? items : throw new EndOfStreamException();
         }
 

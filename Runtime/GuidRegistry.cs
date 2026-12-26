@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 using Object = UnityEngine.Object;
 
@@ -35,6 +36,7 @@ namespace EmreeDev.UnityGuidReference
         /// <summary>
         ///     Repairs a registry before it is added to the lookup, and returns false if it must not be added.
         /// </summary>
+        [NoAutoStaticsCleanup]
         internal static Func<GuidRegistry, bool> EditorRepair;
 #endif
 

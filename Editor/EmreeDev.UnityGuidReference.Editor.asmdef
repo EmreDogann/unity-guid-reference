@@ -2,7 +2,8 @@
     "name": "EmreeDev.UnityGuidReference.Editor",
     "rootNamespace": "",
     "references": [
-        "GUID:a38a6202e3971774db63a299b02b0c57"
+        "GUID:a38a6202e3971774db63a299b02b0c57",
+        "Unity.ScriptableBuildPipeline.Editor"
     ],
     "includePlatforms": [
         "Editor"
@@ -13,6 +14,12 @@
     "precompiledReferences": [],
     "autoReferenced": true,
     "defineConstraints": [],
-    "versionDefines": [],
+    "versionDefines": [
+        {
+            "name": "com.unity.scriptablebuildpipeline",
+            "expression": "",
+            "define": "HAS_SCRIPTABLE_BUILD_PIPELINE"
+        }
+    ],
     "noEngineReferences": false
 }

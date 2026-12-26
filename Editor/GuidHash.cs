@@ -1,6 +1,7 @@
 using System;
 using System.Security.Cryptography;
 using System.Text;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEngine;
 
@@ -21,6 +22,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         private static readonly byte[] VersionTag = { (byte)'U', (byte)'G', (byte)'R', (byte)'1' };
 
         // This instance is reused for every hash, so GUIDs can only be computed on one thread.
+        [NoAutoStaticsCleanup]
         private static readonly SHA256 Sha = SHA256.Create();
 
         /// <summary>

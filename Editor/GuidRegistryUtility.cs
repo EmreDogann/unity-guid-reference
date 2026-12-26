@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -13,6 +14,7 @@ namespace EmreeDev.UnityGuidReference.Editor
     ///     scene, deleted or restored.
     /// </summary>
     [InitializeOnLoad]
+    [NoAutoStaticsCleanup]
     internal static class GuidRegistryUtility
     {
         // This list is reused to avoid allocating a new one for every call.

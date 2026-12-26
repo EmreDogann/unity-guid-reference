@@ -5,8 +5,9 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using EmreeDev.UnityGuidReference.Editor;
 using NUnit.Framework;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
-using UnityEditor.Build;
+using UnityEditor.Build.Content;
 using UnityEditor.Build.Reporting;
 using UnityEditor.SceneManagement;
 using UnityEngine;
@@ -234,24 +235,28 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(BuildResult.Succeeded, report.summary.result);
             StringAssert.Contains(cubeGuid.ToString(), File.ReadAllText(copyPath), "The build must not change the file.");
 
-            CollectionAssert.IsEmpty(built, "The build kept the original's GUIDs.");
+            CollectionAssert.AreEqual(new[] { "B: " }, built, "The build kept the original's GUIDs.");
         }
 
         /// <summary>
-        ///     Records which GUIDs the registries in a player build have after copied scenes were cleared.
+        ///     Records each scene in a player build with the GUIDs in its registry, after copied scenes were cleared.
         /// </summary>
-        internal sealed class BuildRegistryRecorder : IProcessSceneWithReport
+        private sealed class BuildRegistryRecorder : AssetPostprocessor
         {
+            [NoAutoStaticsCleanup]
             internal static List<string> Recorded;
 
-            public int callbackOrder => 1;
+            public override int GetPostprocessOrder()
+            {
+                return 1;
+            }
 
-            public void OnProcessScene(Scene scene, BuildReport report)
+            private void OnProcessScene(Scene scene, SceneImportContext sceneContext)
             {
                 GuidRegistry registry = GuidRegistryUtility.FindRegistry(scene);
-                if (Recorded != null && report != null && registry)
+                if (Recorded != null && sceneContext.loadingReason == ProcessSceneMode.PlayerBuild && registry)
                 {
-                    Recorded.AddRange(registry.entries.Select(e => e.guid));
+                    Recorded.Add($"{scene.name}: {string.Join(", ", registry.entries.Select(entry => entry.guid))}");
                 }
             }
         }

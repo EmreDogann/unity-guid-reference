@@ -1,4 +1,5 @@
 using System;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 
 namespace EmreeDev.UnityGuidReference.Tests
@@ -7,6 +8,7 @@ namespace EmreeDev.UnityGuidReference.Tests
     public class AwakeReference : MonoBehaviour
     {
         /// <summary>This is raised in Awake, before the object resolves its own reference.</summary>
+        [NoAutoStaticsCleanup]
         public static event Action Awoken;
 
         public GuidReference reference = new GuidReference();

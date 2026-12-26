@@ -2,6 +2,7 @@ using System.Collections;
 using System.Collections.Generic;
 using System.Linq;
 using NUnit.Framework;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
@@ -21,6 +22,7 @@ namespace EmreeDev.UnityGuidReference.Tests
         private const int EntriesPerScene = 4096;
         private const int WatcherCount = 4096;
 
+        [NoAutoStaticsCleanup]
         private static object _sink;
 
         /// <summary>Creates scenes in which every object has a GUID from <see cref="Perf.MakeGuid" />.</summary>

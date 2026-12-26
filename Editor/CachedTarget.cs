@@ -2,6 +2,7 @@ using System;
 using System.Buffers.Text;
 using System.Collections.Generic;
 using System.Text;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEngine;
 using GUID = UnityEngine.GUID;
@@ -26,6 +27,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>Unity gives this fileID to the script in every .cs file.</summary>
         private const long ScriptFileId = 11500000;
 
+        [NoAutoStaticsCleanup]
         private static readonly Dictionary<Type, (string Id, Hash128 Hash)> TypeIds = new Dictionary<Type, (string, Hash128)>();
 
         internal readonly GUID Guid;

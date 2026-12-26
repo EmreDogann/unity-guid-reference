@@ -1,4 +1,5 @@
 using System;
+using Unity.Scripting.LifecycleManagement;
 using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEditor.UIElements;
@@ -36,6 +37,7 @@ namespace EmreeDev.UnityGuidReference.Editor
         /// <summary>
         ///     This is the internal type of Unity's object picker window, which only exists while the picker is open.
         /// </summary>
+        [NoAutoStaticsCleanup]
         private static readonly Type PickerType = typeof(EditorWindow).Assembly.GetType("UnityEditor.ObjectSelector");
 
         private readonly SerializedObject _serializedObject;

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using Unity.Scripting.LifecycleManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using Object = UnityEngine.Object;
@@ -9,6 +10,9 @@ namespace EmreeDev.UnityGuidReference
     /// <summary>
     ///     Resolves GUIDs through the runtime index and the loaded scene registries.
     /// </summary>
+    // Unity must not reset these fields when Play Mode starts, because the Editor callbacks are only set after a script
+    // reload. Everything that belongs to the loaded scenes is cleared by Reset.
+    [NoAutoStaticsCleanup]
     internal static class GuidLookup
     {
         /// <summary>
