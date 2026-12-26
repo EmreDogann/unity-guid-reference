@@ -209,10 +209,19 @@ namespace EmreeDev.UnityGuidReference.Editor
                 return false;
             }
 
-            // A registry has no scene GUID if it is new, or if its scene was never saved.
-            bool copy = !string.IsNullOrEmpty(registry.sceneGuid);
+            bool copy = IsFromAnotherScene(registry, sceneGuid);
             registry.sceneGuid = sceneGuid;
             return copy;
+        }
+
+        /// <summary>
+        ///     Checks whether the registry still has the asset GUID of another scene, which means that its scene is a
+        ///     copy that wasn't opened yet. Its entries belong to the objects of the original scene.
+        /// </summary>
+        internal static bool IsFromAnotherScene(GuidRegistry registry, string sceneGuid)
+        {
+            // A registry has no scene GUID if it is new, or if its scene was never saved.
+            return !string.IsNullOrEmpty(registry.sceneGuid) && registry.sceneGuid != sceneGuid;
         }
 
         private static HashSet<string> ClearEntries(GuidRegistry registry)

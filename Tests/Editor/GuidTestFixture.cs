@@ -118,6 +118,27 @@ namespace EmreeDev.UnityGuidReference.Tests
         }
 
         /// <summary>
+        ///     Adds a registry without repairing it, because the repair would merge it into the scene's first registry.
+        /// </summary>
+        protected static void AddUnrepairedRegistry(Scene scene, GUID guid, GameObject target)
+        {
+            System.Func<GuidRegistry, bool> repair = GuidRegistry.EditorRepair;
+            GuidRegistry.EditorRepair = _ => false;
+            try
+            {
+                var go = new GameObject(GuidRegistry.ObjectName);
+                SceneManager.MoveGameObjectToScene(go, scene);
+                var registry = go.AddComponent<GuidRegistry>();
+                registry.sceneGuid = AssetDatabase.AssetPathToGUID(scene.path);
+                AddEntryUnchecked(registry, guid, target);
+            }
+            finally
+            {
+                GuidRegistry.EditorRepair = repair;
+            }
+        }
+
+        /// <summary>
         ///     Adds a second GUID for the target, which wasn't computed from the object. A merge can leave such an
         ///     entry, and this GUID is lower than any computed one, so it becomes the main GUID.
         /// </summary>

@@ -113,26 +113,35 @@ namespace EmreeDev.UnityGuidReference.Editor
             }
 
             int cleared = 0;
-            foreach (GameObject root in scene.GetRootGameObjects())
+            foreach (MonoBehaviour behaviour in GetBehaviours(scene.GetRootGameObjects()))
             {
-                foreach (MonoBehaviour behaviour in root.GetComponentsInChildren<MonoBehaviour>(true))
+                using var serializedObject = new SerializedObject(behaviour);
+                int before = cleared;
+                foreach (SerializedProperty reference in FindReferences(serializedObject, guids))
                 {
-                    // A component with a missing script is null.
-                    if (behaviour)
-                    {
-                        cleared += ClearReferencesInObject(behaviour, guids);
-                    }
+                    ClearReference(reference);
+                    cleared++;
+                }
+
+                if (cleared > before)
+                {
+                    serializedObject.ApplyModifiedPropertiesWithoutUndo();
                 }
             }
 
             return cleared;
         }
 
-        private static int ClearReferencesInObject(Object obj, ICollection<string> guids)
+        /// <summary>Returns the scripts on the GameObjects and their children, without the missing ones.</summary>
+        internal static IEnumerable<MonoBehaviour> GetBehaviours(params GameObject[] roots)
         {
-            using var serializedObject = new SerializedObject(obj);
+            return roots.SelectMany(root => root.GetComponentsInChildren<MonoBehaviour>(true)).Where(behaviour => behaviour);
+        }
+
+        /// <summary>Finds the object's references that use one of the GUIDs, at any depth.</summary>
+        internal static IEnumerable<SerializedProperty> FindReferences(SerializedObject serializedObject, ICollection<string> guids)
+        {
             SerializedProperty iterator = serializedObject.GetIterator();
-            int cleared = 0;
             bool enter = true;
 
             // Managed references can form a cycle, so each of them is only entered once.
@@ -157,17 +166,9 @@ namespace EmreeDev.UnityGuidReference.Editor
                 SerializedProperty reference = serializedObject.FindProperty(path.Substring(0, parentEnd));
                 if (reference is { propertyType: SerializedPropertyType.Generic } && reference.boxedValue is GuidReferenceBase)
                 {
-                    ClearReference(reference);
-                    cleared++;
+                    yield return reference;
                 }
             }
-
-            if (cleared > 0)
-            {
-                serializedObject.ApplyModifiedPropertiesWithoutUndo();
-            }
-
-            return cleared;
         }
     }
 }

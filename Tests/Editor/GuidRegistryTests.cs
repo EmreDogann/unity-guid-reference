@@ -7,6 +7,7 @@ using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.SceneManagement;
 using UnityEngine.TestTools;
+using Object = UnityEngine.Object;
 
 namespace EmreeDev.UnityGuidReference.Tests
 {
@@ -84,6 +85,40 @@ namespace EmreeDev.UnityGuidReference.Tests
 
             Assert.AreEqual(withRegistry, GuidRegistryUtility.FindRegistry(withRegistry).gameObject.scene);
             Assert.IsNull(GuidRegistryUtility.FindRegistry(without), "The other scene's registry isn't returned.");
+        }
+
+        /// <summary>
+        ///     References would otherwise resolve to the objects of the preview until it closes, for example while
+        ///     Project Auditor looks for broken references.
+        /// </summary>
+        [Test]
+        public void Registry_InAPreviewScene_IsntAddedToTheLookup([Values] bool isOpen)
+        {
+            Scene scene = CreateScene();
+            GameObject go = CreateGameObject(scene);
+            GUID guid = CreateGuid(go);
+            Assert.IsTrue(EditorSceneManager.SaveScene(scene));
+            string path = scene.path;
+            if (!isOpen)
+            {
+                EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            }
+
+            GuidRegistry[] before = GuidLookup.Registries.ToArray();
+            Scene preview = EditorSceneManager.OpenPreviewScene(path);
+            try
+            {
+                Assert.AreEqual(1, GuidRegistryUtility.FindRegistry(preview).entries.Count);
+                CollectionAssert.AreEqual(before, GuidLookup.Registries);
+                Assert.AreEqual(isOpen, GuidLookup.TryResolve(guid, out Object resolved));
+                Assert.IsTrue(resolved == go);
+            }
+            finally
+            {
+                EditorSceneManager.ClosePreviewScene(preview);
+            }
+
+            CollectionAssert.AreEqual(before, GuidLookup.Registries);
         }
 
         [Test]

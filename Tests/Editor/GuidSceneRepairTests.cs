@@ -148,27 +148,6 @@ namespace EmreeDev.UnityGuidReference.Tests
             Assert.AreEqual(3, GuidRegistryUtility.FindRegistry(scene).entries.Count);
         }
 
-        /// <summary>
-        ///     Adds a registry without repairing it, because the repair would merge it into the scene's first registry.
-        /// </summary>
-        private static void AddUnrepairedRegistry(Scene scene, GUID guid, GameObject target)
-        {
-            System.Func<GuidRegistry, bool> repair = GuidRegistry.EditorRepair;
-            GuidRegistry.EditorRepair = _ => false;
-            try
-            {
-                var go = new GameObject(GuidRegistry.ObjectName);
-                SceneManager.MoveGameObjectToScene(go, scene);
-                var registry = go.AddComponent<GuidRegistry>();
-                registry.sceneGuid = SceneGuidOf(scene);
-                AddEntryUnchecked(registry, guid, target);
-            }
-            finally
-            {
-                GuidRegistry.EditorRepair = repair;
-            }
-        }
-
         private static int CountRegistries(Scene scene)
         {
             return scene.GetRootGameObjects().Count(root => root.TryGetComponent(out GuidRegistry _));

@@ -56,22 +56,22 @@ namespace EmreeDev.UnityGuidReference
 #if UNITY_EDITOR
         private void OnEnable()
         {
-            // Player builds open their scenes in the Editor, and preview scenes are only used by Editor tools. The
-            // registries in these scenes must not be added to the lookup.
-            if (Application.isPlaying || UnityEditor.BuildPipeline.isBuildingPlayer ||
-                UnityEditor.SceneManagement.EditorSceneManager.IsPreviewScene(gameObject.scene))
+            // Player builds open their scenes in the Editor, and the registries in these scenes must not be added to
+            // the lookup.
+            if (!Application.isPlaying && !UnityEditor.BuildPipeline.isBuildingPlayer)
             {
-                return;
+                AddToLookup();
             }
-
-            AddToLookup();
         }
 #endif
 
         private void AddToLookup()
         {
 #if UNITY_EDITOR
-            if (EditorRepair != null && !EditorRepair(this))
+            // Preview scenes are only used by Editor tools, also in Play Mode, so their objects must not be resolved.
+            // IsPreviewScene can't be used here, because it returns false while the scene is still opening.
+            if (UnityEditor.SceneManagement.EditorSceneManager.IsPreviewSceneObject(this) ||
+                (EditorRepair != null && !EditorRepair(this)))
             {
                 return;
             }

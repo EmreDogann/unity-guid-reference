@@ -110,6 +110,25 @@ namespace EmreeDev.UnityGuidReference.Tests
 
         // This test runs last because it leaves two outdated entries behind, which must be gone in the next Play Mode
         // session.
+#if UNITY_EDITOR
+        /// <summary>Editor tools such as Project Auditor can also open preview scenes in Play Mode.</summary>
+        [Test]
+        [Order(4)]
+        public void PreviewScene_IsntAddedToTheLookup()
+        {
+            Scene preview = UnityEditor.SceneManagement.EditorSceneManager.OpenPreviewScene(ScenePath);
+            try
+            {
+                Assert.AreEqual(RegisteredCount + 1, FindRegistry(preview).entries.Count);
+                Assert.AreEqual(0, GuidLookup.Count);
+            }
+            finally
+            {
+                UnityEditor.SceneManagement.EditorSceneManager.ClosePreviewScene(preview);
+            }
+        }
+#endif
+
         [UnityTest]
         [Order(100)]
         public IEnumerator Registry_TargetMovedToDontDestroyOnLoad_StaysRegistered()
