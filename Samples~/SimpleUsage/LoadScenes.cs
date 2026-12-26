@@ -2,6 +2,9 @@
 using System.Collections.Generic;
 using UnityEngine;
 using UnityEngine.SceneManagement;
+#if UNITY_EDITOR
+using UnityEditor.SceneManagement;
+#endif
 
 public class LoadScenes : MonoBehaviour
 {
@@ -23,7 +26,13 @@ public class LoadScenes : MonoBehaviour
             
             if (info.shouldLoad && !scene.isLoaded)
             {
+#if UNITY_EDITOR
+                // This also works if the scenes of the sample weren't added to the build settings.
+                string path = gameObject.scene.path.Replace($"/{gameObject.scene.name}.unity", $"/{info.name}.unity");
+                EditorSceneManager.LoadSceneInPlayMode(path, new LoadSceneParameters(LoadSceneMode.Additive));
+#else
                 SceneManager.LoadScene(info.name, LoadSceneMode.Additive);
+#endif
             }
 
             if (!info.shouldLoad && scene.isLoaded)

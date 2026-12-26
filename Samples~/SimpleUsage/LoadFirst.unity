@@ -384,14 +384,13 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: 
   gameObjectRef:
-    serializedGuid: 4dae8d90a1559a4ba01b129108cb6351
+    guid: 98e04049dfb940cad049056cb70760b5
+    cachedTarget: guidref/98e04049dfb940cad049056cb70760b5/95090c2c952b2544a95f3cc3cf026608/959225784/UnityEngine.GameObject/
     cachedName: CrossSceneTarget
-    cachedScene: {fileID: 102900000, guid: 95090c2c952b2544a95f3cc3cf026608, type: 3}
   rendererRef:
-    serializedGuid: e0df138762ff4b4d8be2abc5ea1aecd5
-    cachedName: MeshRenderer
-    cachedScene: {fileID: 102900000, guid: 95090c2c952b2544a95f3cc3cf026608, type: 3}
-    cachedGOName: CrossSceneTarget
+    guid: 28934eb02ec305640295b47ce9fc9fb5
+    cachedTarget: guidref/28934eb02ec305640295b47ce9fc9fb5/95090c2c952b2544a95f3cc3cf026608/959225790/UnityEngine.MeshRenderer/
+    cachedName: CrossSceneTarget (Mesh Renderer)
 --- !u!1 &1164708736
 GameObject:
   m_ObjectHideFlags: 0

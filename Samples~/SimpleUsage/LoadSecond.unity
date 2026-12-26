@@ -131,7 +131,6 @@ GameObject:
   - component: {fileID: 959225787}
   - component: {fileID: 959225786}
   - component: {fileID: 959225790}
-  - component: {fileID: 959225791}
   m_Layer: 0
   m_Name: CrossSceneTarget
   m_TagString: Untagged
@@ -234,38 +233,6 @@ MeshRenderer:
   m_SortingOrder: 0
   m_MaskInteraction: 0
   m_AdditionalVertexStreams: {fileID: 0}
---- !u!114 &959225791
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 959225784}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: 3207c0d69694a2642bf725cc77684f0b, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: 
-  transformGuid:
-    serializableGuid:
-      m_GuidLow: 5174496579709321607
-      m_GuidHigh: 2158313504480882617
-    cachedComponent: {fileID: 0}
-    owningGameObject: {fileID: 959225784}
-    globalGameObjectId: GlobalObjectId_V1-2-95090c2c952b2544a95f3cc3cf026608-959225784-0
-    globalComponentId: 
-    cachedOwnerTypeReference: 
-  componentGuids:
-  - serializableGuid:
-      m_GuidLow: 4631752084855850630
-      m_GuidHigh: 15953003027391816885
-    cachedComponent: {fileID: 959225790}
-    owningGameObject: {fileID: 959225784}
-    globalGameObjectId: GlobalObjectId_V1-2-95090c2c952b2544a95f3cc3cf026608-959225784-0
-    globalComponentId: GlobalObjectId_V1-2-95090c2c952b2544a95f3cc3cf026608-959225790-0
-    cachedOwnerTypeReference: UnityEngine.MeshRenderer, UnityEngine.CoreModule
-  orphanedComponentGuids: []
-  cachedEntityId: {fileID: 0}
 --- !u!1660057539 &9223372036854775807
 SceneRoots:
   m_ObjectHideFlags: 0

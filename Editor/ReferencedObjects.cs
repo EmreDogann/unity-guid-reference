@@ -229,10 +229,10 @@ namespace EmreeDev.UnityGuidReference.Editor
         }
 
         /// <summary>
-        ///     Forgets the objects of the open scenes, because Play Mode has replaced them or because "Save As" has
-        ///     given their scene another asset GUID.
+        ///     Forgets the objects of the open scenes, for example because Play Mode has replaced them or because "Save As"
+        ///     has given their scene another asset GUID.
         /// </summary>
-        private static void ClearFoundObjects()
+        internal static void ClearFoundObjects()
         {
             _savedAs = false;
             Found.Clear();
